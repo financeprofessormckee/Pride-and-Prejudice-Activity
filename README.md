@@ -26,6 +26,11 @@ To help students understand the underlying math, the tool relies on the followin
 * **Income Calculation:** The annual income per dependent is estimated as: `(Final Balance × Income Rate) ÷ 6 Dependents`.
 * **Rate Consistency:** The simulation uses the same interest rate for both the accumulation phase (investment growth) and the income generation phase as a standard simplifying assumption.
 
+### Model tests
+
+Run `node tests/model-tests.cjs` from the repository root to check annuity balances,
+per-dependent income, and the challenge thresholds. The tests use only Node.js built-ins.
+
 ### Accessibility
 
 This activity has been audited against WCAG 2.2 Level AA, and against WCAG 2.1 Level AA including 4.1.1 Parsing. It conforms to both. The full conformance report, with measured contrast ratios and the ADA Title II statement, is in [ACCESSIBILITY.md](ACCESSIBILITY.md).
