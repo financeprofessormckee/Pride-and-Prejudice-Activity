@@ -301,6 +301,11 @@ function applyChartTheme() {
 
 function formatRate(ratePct) { return ratePct.toFixed(1) + '%'; }
 
+function sameInputs(a, b) {
+  return a.currency === b.currency && a.pmt === b.pmt &&
+    a.years === b.years && a.ratePct === b.ratePct;
+}
+
 function scenarioSummary(title, s) {
   const fmt = CURRENCIES[s.currency].fmt;
   const income = CURRENCIES[s.currency].income;
@@ -403,14 +408,14 @@ function render() {
   ['A', 'B'].forEach(k => { if (saved[k]) rows += compareRow(`Scenario ${k}`, saved[k], false); });
   els.compareBody.innerHTML = rows;
 
-  // Summary text: the current settings, then each saved scenario
-  const parts = [];
-  ['A', 'B'].forEach(k => { if (saved[k]) parts.push(scenarioSummary(`Scenario ${k}`, saved[k])); });
-  if (parts.length) {
-    els.summary.textContent = parts.join('\n\n') + '\n\n' + scenarioSummary('Current settings', s);
-  } else {
-    els.summary.textContent = scenarioSummary('Current settings', s);
+  // Summary text: the assignment asks for two scenarios. With A and B saved, send just
+  // those; otherwise add the current settings unless they repeat a saved scenario.
+  const savedKeys = ['A', 'B'].filter(k => saved[k]);
+  const parts = savedKeys.map(k => scenarioSummary(`Scenario ${k}`, saved[k]));
+  if (savedKeys.length < 2 && !savedKeys.some(k => sameInputs(saved[k], s))) {
+    parts.push(scenarioSummary('Current settings', s));
   }
+  els.summary.textContent = parts.join('\n\n');
 }
 
 /* ------------------------------- Actions ---------------------------------- */
