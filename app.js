@@ -1,6 +1,7 @@
 const CURRENCIES = {
   USD: {
     fmt:          new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }),
+    symbol:       '$',
     income:       175000,
     sliderMin:    17500,
     sliderMax:    35000,
@@ -10,6 +11,7 @@ const CURRENCIES = {
   },
   GBP: {
     fmt:          new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP', maximumFractionDigits: 0 }),
+    symbol:       '£',
     income:       2000,
     sliderMin:    200,
     sliderMax:    400,
@@ -19,8 +21,16 @@ const CURRENCIES = {
   },
 };
 
+const DEFAULT_YEARS = 25;
+const DEFAULT_RATE  = '4';
+const YEARS_MIN = 1;
+const YEARS_MAX = 50;
+
 let activeCurrency = 'USD';
 function cfg() { return CURRENCIES[activeCurrency]; }
+
+// True in a real browser; false when the model tests load this file in Node.
+const IN_BROWSER = typeof window !== 'undefined' && typeof document.querySelector === 'function';
 
 /* ----------------------------- Analytics ---------------------------------- */
 
@@ -28,7 +38,7 @@ function cfg() { return CURRENCIES[activeCurrency]; }
 // not break the app, and it silently no-ops if the script is blocked/absent.
 function trackEvent(path, title) {
   try {
-    if (window.goatcounter && typeof window.goatcounter.count === 'function') {
+    if (typeof window !== 'undefined' && window.goatcounter && typeof window.goatcounter.count === 'function') {
       window.goatcounter.count({ path, title, event: true });
     }
   } catch (e) {
@@ -50,7 +60,13 @@ const DEPENDENTS  = 6;        // dependents after death
 
 const els = {
   contrib:    document.getElementById('contrib'),
+  contribNum: document.getElementById('contribNum'),
+  contribUnit:document.getElementById('contribUnit'),
+  contribRange:document.getElementById('contribRange'),
+  contribErr: document.getElementById('contribErr'),
   years:      document.getElementById('years'),
+  yearsNum:   document.getElementById('yearsNum'),
+  yearsErr:   document.getElementById('yearsErr'),
   incomeRate: document.getElementById('incomeRate'),
 
   contribVal: document.getElementById('contribVal'),
@@ -59,16 +75,30 @@ const els = {
   peopleVal:  document.getElementById('peopleVal'),
 
   fv:              document.getElementById('fv'),
+  contributed:     document.getElementById('contributed'),
+  interest:        document.getElementById('interest'),
   incomePer:       document.getElementById('incomePer'),
   challengeResult: document.getElementById('challengeResult'),
   summary:         document.getElementById('summary'),
   copy:            document.getElementById('copy'),
+  reset:           document.getElementById('reset'),
+
+  saveA:         document.getElementById('saveA'),
+  saveB:         document.getElementById('saveB'),
+  clearSaved:    document.getElementById('clearSaved'),
+  clearNote:     document.getElementById('clearNote'),
+  compareStatus: document.getElementById('compareStatus'),
+  compareBody:   document.getElementById('compareBody'),
+
+  themeToggle:   document.getElementById('themeToggle'),
 
   incomeDisplay:  document.getElementById('incomeDisplay'),
   incomeFormula:  document.getElementById('incomeFormula'),
 
   chart:          document.getElementById('chart'),
 };
+
+/* ------------------------------- Model ------------------------------------ */
 
 function futureValueAnnual(pmtAnnual, annualRate, years) {
   const r = annualRate;
@@ -90,58 +120,219 @@ function balanceSeriesByYear(pmtAnnual, annualRate, years) {
   return points;
 }
 
+// What it would take to reach 100% of the target, changing one input at a time.
+// pmtNeeded: whole-unit annual contribution over the same number of years.
+// yearsNeeded: whole years at the same contribution (Infinity if it never gets there).
+function requirementsForTarget(pmtAnnual, annualRate, years, targetPerDependent) {
+  const r = annualRate;
+  const fundNeeded = targetPerDependent * DEPENDENTS / r;
+  const annuityFactor = (Math.pow(1 + r, years) - 1) / r;
+  const pmtNeeded = Math.ceil(fundNeeded / annuityFactor);
+  const yearsNeeded = pmtAnnual > 0
+    ? Math.ceil(Math.log(fundNeeded * r / pmtAnnual + 1) / Math.log(1 + r))
+    : Infinity;
+  return { fundNeeded, pmtNeeded, yearsNeeded };
+}
+
 function getChallengeTier(pctOfTarget, target) {
   const fmt = cfg().fmt;
   if (pctOfTarget >= 1.0) {
     return {
       cls: 'challenge-exceptional',
       label: 'Exceptional',
-      message: `Each dependent receives ${fmt.format(pctOfTarget * target)}/yr — equal to or better than their current standard of living. Mr. Bennet has fully secured his family.`
+      message: `Each dependent receives ${fmt.format(pctOfTarget * target)}/yr. As this matches or exceeds the current standard of living, Mr. Bennet has fully secured his family.`
     };
   } else if (pctOfTarget >= 0.75) {
     return {
       cls: 'challenge-good',
       label: 'Good',
-      message: `Each dependent receives ${fmt.format(pctOfTarget * target)}/yr — close to the current living standard, with modest sacrifice required.`
+      message: `Each dependent receives ${fmt.format(pctOfTarget * target)}/yr. As this is close to the current standard of living, the family would need to make only modest sacrifices.`
     };
   } else if (pctOfTarget >= 0.50) {
     return {
       cls: 'challenge-modest',
       label: 'Modest',
-      message: `Each dependent receives ${fmt.format(pctOfTarget * target)}/yr — significantly below the current living standard. The family would face real hardship.`
+      message: `Each dependent receives ${fmt.format(pctOfTarget * target)}/yr. As this is significantly below the current standard of living, the family would face real hardship.`
     };
   } else {
     return {
       cls: 'challenge-insufficient',
       label: 'Insufficient',
-      message: `Each dependent receives only ${fmt.format(pctOfTarget * target)}/yr — well below what the family needs. This scenario mirrors the novel's feared outcome.`
+      message: `Each dependent receives only ${fmt.format(pctOfTarget * target)}/yr. As this is well below the current standard of living, it is the novel's feared outcome.`
     };
   }
+}
+
+// One sentence on what would close the gap, within the tool's own limits.
+function shortfallMessage(pmt, rate, years, target) {
+  const c = cfg();
+  const fmt = c.fmt;
+  const need = requirementsForTarget(pmt, rate, years, target);
+  const options = [];
+  if (need.pmtNeeded <= c.sliderMax) {
+    options.push(`save ${fmt.format(need.pmtNeeded)} a year for ${years} ${years === 1 ? 'year' : 'years'} (${fmt.format(need.pmtNeeded - pmt)} more)`);
+  }
+  if (need.yearsNeeded <= YEARS_MAX) {
+    options.push(`keep saving ${fmt.format(pmt)} a year for ${need.yearsNeeded} years (${need.yearsNeeded - years} more)`);
+  }
+  if (options.length === 0) {
+    // Only happens at 4%: at 5%, saving the minimum for 47 years already reaches the target.
+    return `To reach the target you would need a fund of ${fmt.format(need.fundNeeded)}. No single change within the tool's limits gets there. Raise more than one setting, or choose the 5% rate.`;
+  }
+  return `To reach the target: ${options.join(', or ')}.`;
+}
+
+// Every figure for one set of inputs, used by the results, the table and the summary.
+function computeScenario(pmt, years, ratePct) {
+  const c = cfg();
+  const rate = ratePct / 100;
+  const target = c.income / HOUSEHOLD;
+  const fv = futureValueAnnual(pmt, rate, years);
+  const contributed = pmt * years;
+  const incomePer = fv * rate / DEPENDENTS;   // perpetuity-style: interest only
+  const pctOfTarget = incomePer / target;
+  return {
+    currency: activeCurrency,
+    pmt, years, ratePct, rate, target, fv, contributed,
+    interest: fv - contributed,
+    incomePer, pctOfTarget,
+    tier: getChallengeTier(pctOfTarget, target),
+    series: balanceSeriesByYear(pmt, rate, years),
+  };
+}
+
+/* ------------------------------- Inputs ----------------------------------- */
+
+// A typed contribution can be any whole amount; the slider only shows the nearest step.
+// null means "use the slider's value".
+let typedContrib = null;
+
+function currentContribution() {
+  return typedContrib !== null ? typedContrib : Number(els.contrib.value);
+}
+
+/* ---------------------------- Saved scenarios ----------------------------- */
+
+const saved = { A: null, B: null };
+
+/* -------------------------------- Chart ----------------------------------- */
+
+const SERIES_STYLE = {
+  live: { label: 'Current settings', dash: [],     width: 3 },
+  A:    { label: 'Scenario A',       dash: [8, 5], width: 2 },
+  B:    { label: 'Scenario B',       dash: [2, 4], width: 2 },
+};
+
+function themeColor(name, fallback) {
+  if (!IN_BROWSER) return fallback;
+  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return v || fallback;
 }
 
 let chart;
 function initChart() {
   const ctx = document.getElementById('chart');
+  const ds = (key) => ({
+    label: SERIES_STYLE[key].label,
+    data: [],
+    borderWidth: SERIES_STYLE[key].width,
+    borderDash: SERIES_STYLE[key].dash,
+    pointRadius: 0,
+    tension: 0.2,
+  });
   chart = new Chart(ctx, {
     type: 'line',
     data: {
       labels: [],
-      datasets: [{ label: 'Fund Balance', data: [], borderWidth: 2, tension: 0.2 }]
+      datasets: [ds('live'), ds('A'), ds('B')]
     },
     options: {
       responsive: true,
+      animation: false,          // redraw instantly while a slider moves
       plugins: {
         title: {
           display: true,
           text: 'Accumulated Fund Balance by Year',
           font: { size: 14 }
+        },
+        legend: {
+          labels: {
+            // Hide the legend entry of a scenario that has not been saved.
+            filter: (item, data) => data.datasets[item.datasetIndex].data.length > 0,
+            usePointStyle: false,
+          }
         }
       },
       scales: {
-        y: { ticks: { callback: (v) => cfg().fmt.format(v) } }
+        x: { ticks: {}, grid: {} },
+        y: { ticks: { callback: (v) => cfg().fmt.format(v) }, grid: {} }
       }
     }
   });
+  applyChartTheme();
+}
+
+// Chart colors come from the same CSS custom properties as the page, so both themes match.
+function applyChartTheme() {
+  if (!IN_BROWSER || !chart || !chart.options || !chart.options.scales) return;
+  const ink  = themeColor('--ink', '#2c2416');
+  const dim  = themeColor('--ink-dim', '#5a4a30');
+  const grid = themeColor('--chart-grid', 'rgba(0,0,0,0.1)');
+  const colors = {
+    live: themeColor('--series-live', '#2d5a3d'),
+    A:    themeColor('--series-a', '#8b2020'),
+    B:    themeColor('--series-b', '#1f4e8c'),
+  };
+  ['live', 'A', 'B'].forEach((key, i) => {
+    chart.data.datasets[i].borderColor = colors[key];
+    chart.data.datasets[i].backgroundColor = colors[key];
+  });
+  chart.options.plugins.title.color = ink;
+  chart.options.plugins.legend.labels.color = ink;
+  // Set leaf values only: Chart.js wraps options in proxies that break if a branch is replaced.
+  ['x', 'y'].forEach(axis => {
+    chart.options.scales[axis].ticks.color = dim;
+    chart.options.scales[axis].grid.color = grid;
+  });
+  chart.update('none');
+}
+
+/* -------------------------------- Render ---------------------------------- */
+
+function formatRate(ratePct) { return ratePct.toFixed(1) + '%'; }
+
+function scenarioSummary(title, s) {
+  const fmt = CURRENCIES[s.currency].fmt;
+  const income = CURRENCIES[s.currency].income;
+  return `${title}
+Inputs:
+- Contribution: ${fmt.format(s.pmt)}/year (${((s.pmt / income) * 100).toFixed(1)}% of income)
+- Years: ${s.years}
+- Interest rate: ${formatRate(s.ratePct)}
+- Dependents: ${DEPENDENTS}
+
+Outputs:
+- Accumulated fund: ${fmt.format(s.fv)}
+- You contributed: ${fmt.format(s.contributed)}
+- Earned from interest: ${fmt.format(s.interest)}
+- Annual income per dependent: ${fmt.format(s.incomePer)} (${(s.pctOfTarget * 100).toFixed(0)}% of ${fmt.format(s.target)} target)
+- Challenge result: ${s.tier.label}`;
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+}
+
+function compareRow(name, s, isCurrent) {
+  const fmt = CURRENCIES[s.currency].fmt;
+  const cells = [
+    fmt.format(s.pmt), String(s.years), formatRate(s.ratePct),
+    fmt.format(s.fv), fmt.format(s.contributed), fmt.format(s.interest),
+    fmt.format(s.incomePer),
+    `${s.tier.label} (${(s.pctOfTarget * 100).toFixed(0)}%)`,
+  ];
+  return `<tr${isCurrent ? ' class="is-current"' : ''}><th scope="row">${escapeHtml(name)}</th>` +
+    cells.map(c => `<td>${escapeHtml(c)}</td>`).join('') + '</tr>';
 }
 
 function render() {
@@ -157,78 +348,247 @@ function render() {
     el.textContent = fmt.format(target);
   });
 
-  const pmt       = Number(els.contrib.value);
+  const pmt       = currentContribution();
   const years     = Number(els.years.value);
-  const incomeRate = Number(els.incomeRate.value) / 100;
-  const saveRate   = incomeRate;   // same rate for growth and income (simplifying assumption)
+  const ratePct   = Number(els.incomeRate.value);
+  const s         = computeScenario(pmt, years, ratePct);
 
   els.contribVal.textContent = fmt.format(pmt) + " per year";
   els.contribPct.textContent = "(" + ((pmt / income) * 100).toFixed(1) + "% of income)";
   els.yearsVal.textContent   = years + (years === 1 ? " year" : " years");
   els.peopleVal.textContent  = DEPENDENTS;
+  els.contribRange.textContent = `Type any whole amount between ${fmt.format(c.sliderMin)} and ${fmt.format(c.sliderMax)}.`;
+  els.contribUnit.textContent  = c.symbol;
 
   // Announce human-readable slider values to assistive tech (WCAG 1.3.1 / 4.1.2).
   els.contrib.setAttribute('aria-valuetext',
     `${fmt.format(pmt)} per year (${((pmt / income) * 100).toFixed(1)}% of income)`);
   els.years.setAttribute('aria-valuetext', els.yearsVal.textContent);
 
-  const fv               = futureValueAnnual(pmt, saveRate, years);
-  const incomeAnnualTotal = fv * incomeRate;       // perpetuity-style
-  const incomePer        = incomeAnnualTotal / DEPENDENTS;
-  const pctOfTarget      = incomePer / target;
+  els.fv.textContent          = fmt.format(s.fv);
+  els.contributed.textContent = fmt.format(s.contributed);
+  els.interest.textContent    = fmt.format(s.interest) +
+    (s.fv > 0 ? ` (${((s.interest / s.fv) * 100).toFixed(0)}% of the fund)` : '');
+  els.incomePer.textContent   = fmt.format(s.incomePer) + " / year";
 
-  els.fv.textContent       = fmt.format(fv);
-  els.incomePer.textContent = fmt.format(incomePer) + " / year";
-
-  // Challenge tier
-  const tier = getChallengeTier(pctOfTarget, target);
+  // Challenge tier, plus what it would take to reach the target
+  const tier = s.tier;
   els.challengeResult.className = 'challenge-box ' + tier.cls;
   els.challengeResult.innerHTML =
-    `<strong>${tier.label}</strong> (${(pctOfTarget * 100).toFixed(0)}% of target): ${tier.message}`;
+    `<strong>${tier.label}</strong> (${(s.pctOfTarget * 100).toFixed(0)}% of target): ${tier.message}` +
+    (s.pctOfTarget < 1
+      ? `<span class="shortfall">${escapeHtml(shortfallMessage(pmt, s.rate, years, target))}</span>`
+      : '');
 
-  // Chart
-  const series = balanceSeriesByYear(pmt, saveRate, years);
-  chart.data.labels              = series.map(p => `Year ${p.year}`);
-  chart.data.datasets[0].data    = series.map(p => p.bal);
-  chart.update();
+  // Chart: the live line plus any saved scenarios
+  const lines = [s, saved.A, saved.B];
+  const maxYears = Math.max(...lines.map(l => (l ? l.years : 0)));
+  chart.data.labels = Array.from({ length: maxYears }, (_, i) => `Year ${i + 1}`);
+  lines.forEach((l, i) => { chart.data.datasets[i].data = l ? l.series.map(p => p.bal) : []; });
+  chart.update('none');
 
   // Text alternative for the canvas chart (WCAG 1.1.1 / 1.3.1).
-  const startBal = series.length ? series[0].bal : 0;
-  const endBal   = series.length ? series[series.length - 1].bal : 0;
-  els.chart.setAttribute('aria-label',
-    `Line chart: accumulated fund balance over ${years} ` +
-    `${years === 1 ? 'year' : 'years'} at ${(saveRate * 100).toFixed(0)}% growth, ` +
-    `rising from ${fmt.format(startBal)} after year 1 to ${fmt.format(endBal)} in the final year.`);
+  const startBal = s.series.length ? s.series[0].bal : 0;
+  const endBal   = s.series.length ? s.series[s.series.length - 1].bal : 0;
+  let alt = `Line chart: accumulated fund balance over ${years} ` +
+    `${years === 1 ? 'year' : 'years'} at ${(s.rate * 100).toFixed(0)}% growth, ` +
+    `rising from ${fmt.format(startBal)} after year 1 to ${fmt.format(endBal)} in the final year.`;
+  ['A', 'B'].forEach(k => {
+    if (saved[k]) alt += ` Scenario ${k} (dashed): ${saved[k].years} years at ${saved[k].ratePct}%, ending at ${fmt.format(saved[k].fv)}.`;
+  });
+  els.chart.setAttribute('aria-label', alt);
 
-  // Summary text
-  els.summary.textContent =
-`Inputs:
-- Contribution: ${fmt.format(pmt)}/year (${((pmt / income) * 100).toFixed(1)}% of income)
-- Years: ${years}
-- Interest rate: ${(incomeRate * 100).toFixed(1)}%
-- Dependents: ${DEPENDENTS}
+  // Comparison table
+  let rows = compareRow('Current settings', s, true);
+  ['A', 'B'].forEach(k => { if (saved[k]) rows += compareRow(`Scenario ${k}`, saved[k], false); });
+  els.compareBody.innerHTML = rows;
 
-Outputs:
-- Accumulated fund: ${fmt.format(fv)}
-- Annual income per dependent: ${fmt.format(incomePer)} (${(pctOfTarget * 100).toFixed(0)}% of ${fmt.format(target)} target)
-- Challenge result: ${tier.label}`;
+  // Summary text: the current settings, then each saved scenario
+  const parts = [];
+  ['A', 'B'].forEach(k => { if (saved[k]) parts.push(scenarioSummary(`Scenario ${k}`, saved[k])); });
+  if (parts.length) {
+    els.summary.textContent = parts.join('\n\n') + '\n\n' + scenarioSummary('Current settings', s);
+  } else {
+    els.summary.textContent = scenarioSummary('Current settings', s);
+  }
+}
+
+/* ------------------------------- Actions ---------------------------------- */
+
+function syncNumberBoxes() {
+  if (els.contribNum) {
+    els.contribNum.value = String(currentContribution());
+    els.contribNum.min = String(cfg().sliderMin);
+    els.contribNum.max = String(cfg().sliderMax);
+  }
+  if (els.yearsNum) els.yearsNum.value = String(els.years.value);
+}
+
+function showError(el, message) {
+  if (!el) return;
+  el.textContent = message;
+  el.hidden = !message;
+  // Mark the matching number box invalid too (WCAG 3.3.1).
+  const input = el === els.contribErr ? els.contribNum : el === els.yearsErr ? els.yearsNum : null;
+  if (input && input.setAttribute) input.setAttribute('aria-invalid', message ? 'true' : 'false');
+  // The contribution error already states the range, so hide the range hint while it shows.
+  if (el === els.contribErr && els.contribRange) els.contribRange.hidden = !!message;
+}
+
+function setSavedStatus(message) {
+  const any = !!(saved.A || saved.B);
+  els.clearSaved.disabled = !any;
+  els.clearNote.textContent = any
+    ? `Saved: ${['A', 'B'].filter(k => saved[k]).map(k => 'Scenario ' + k).join(' and ')}.`
+    : 'Nothing saved yet.';
+  if (message) els.compareStatus.textContent = message;
+}
+
+function saveScenario(key) {
+  saved[key] = computeScenario(currentContribution(), Number(els.years.value), Number(els.incomeRate.value));
+  setSavedStatus(`Saved the current settings as Scenario ${key}.`);
+  trackEvent('save-scenario-' + key, 'Saved a comparison scenario');
+  render();
+}
+
+function clearSaved(message) {
+  saved.A = null;
+  saved.B = null;
+  setSavedStatus(message);
+  render();
 }
 
 function switchCurrency(newCurrency) {
   activeCurrency = newCurrency;
   const c = cfg();
+  typedContrib = null;
   els.contrib.min   = c.sliderMin;
   els.contrib.max   = c.sliderMax;
   els.contrib.step  = c.sliderStep;
   els.contrib.value = c.sliderDefault;
+  showError(els.contribErr, '');
+  if (saved.A || saved.B) {
+    // Saved figures are in the old currency, so they no longer compare.
+    saved.A = null;
+    saved.B = null;
+    setSavedStatus('Saved scenarios were cleared because the currency changed. Save them again.');
+  }
+  syncNumberBoxes();
   render();
 }
 
-function wire() {
-  [els.contrib, els.years, els.incomeRate].forEach(el => {
-    el.addEventListener('input', render);
-    el.addEventListener('input', trackFirstInteraction);
+function resetToDefaults() {
+  const c = cfg();
+  typedContrib = null;
+  els.contrib.value = c.sliderDefault;
+  els.years.value = DEFAULT_YEARS;
+  els.incomeRate.value = DEFAULT_RATE;
+  showError(els.contribErr, '');
+  showError(els.yearsErr, '');
+  syncNumberBoxes();
+  render();
+  els.compareStatus.textContent = 'Settings reset to the defaults.';
+}
+
+/* ---------------------------------- Theme --------------------------------- */
+
+function setTheme(theme, remember) {
+  if (!IN_BROWSER) return;
+  document.documentElement.setAttribute('data-theme', theme);
+  els.themeToggle.setAttribute('aria-pressed', theme === 'dark' ? 'true' : 'false');
+  if (remember) {
+    try { localStorage.setItem('pp-theme', theme); } catch (e) { /* storage blocked */ }
+  }
+  applyChartTheme();
+}
+
+function initTheme() {
+  if (!IN_BROWSER) return;
+  setTheme(document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light', false);
+  els.themeToggle.addEventListener('click', () => {
+    const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    setTheme(next, true);
+    trackEvent('theme-' + next, 'Switched color theme');
   });
+  // Follow the device setting until the student picks a theme here.
+  if (window.matchMedia) {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const follow = (e) => {
+      let stored = null;
+      try { stored = localStorage.getItem('pp-theme'); } catch (err) { /* ignore */ }
+      if (!stored) setTheme(e.matches ? 'dark' : 'light', false);
+    };
+    if (mq.addEventListener) mq.addEventListener('change', follow);
+  }
+}
+
+/* --------------------------------- Wiring --------------------------------- */
+
+function wire() {
+  els.contrib.addEventListener('input', () => {
+    typedContrib = null;
+    showError(els.contribErr, '');
+    syncNumberBoxes();
+    render();
+  });
+  els.years.addEventListener('input', () => {
+    showError(els.yearsErr, '');
+    syncNumberBoxes();
+    render();
+  });
+  els.incomeRate.addEventListener('input', render);
+  els.incomeRate.addEventListener('change', render);
+  [els.contrib, els.years, els.incomeRate, els.contribNum, els.yearsNum].forEach(el => {
+    if (el) el.addEventListener('input', trackFirstInteraction);
+  });
+
+  // Typed contribution: apply while typing when it is in range; fix it up on leaving the box.
+  if (els.contribNum) {
+    const readContrib = (commit) => {
+      const c = cfg();
+      const raw = els.contribNum.value.trim();
+      const v = Math.round(Number(raw));
+      const fmt = c.fmt;
+      if (raw === '' || !Number.isFinite(v) || v < c.sliderMin || v > c.sliderMax) {
+        const msg = `Enter a whole amount between ${fmt.format(c.sliderMin)} and ${fmt.format(c.sliderMax)}.`;
+        if (!commit) { showError(els.contribErr, msg); return; }
+        const clamped = !Number.isFinite(v) || raw === '' ? currentContribution()
+          : Math.min(c.sliderMax, Math.max(c.sliderMin, v));
+        showError(els.contribErr, `${msg} Using ${fmt.format(clamped)}.`);
+        typedContrib = clamped;
+      } else {
+        showError(els.contribErr, '');
+        typedContrib = v;
+      }
+      els.contrib.value = typedContrib;     // slider shows the nearest step
+      if (commit) els.contribNum.value = String(typedContrib);
+      render();
+    };
+    els.contribNum.addEventListener('input', () => readContrib(false));
+    els.contribNum.addEventListener('change', () => readContrib(true));
+  }
+
+  if (els.yearsNum) {
+    const readYears = (commit) => {
+      const raw = els.yearsNum.value.trim();
+      const v = Math.round(Number(raw));
+      const msg = `Enter a whole number of years between ${YEARS_MIN} and ${YEARS_MAX}.`;
+      if (raw === '' || !Number.isFinite(v) || v < YEARS_MIN || v > YEARS_MAX) {
+        if (!commit) { showError(els.yearsErr, msg); return; }
+        const clamped = !Number.isFinite(v) || raw === '' ? Number(els.years.value)
+          : Math.min(YEARS_MAX, Math.max(YEARS_MIN, v));
+        showError(els.yearsErr, `${msg} Using ${clamped}.`);
+        els.years.value = clamped;
+      } else {
+        showError(els.yearsErr, '');
+        els.years.value = v;
+      }
+      if (commit) els.yearsNum.value = String(els.years.value);
+      render();
+    };
+    els.yearsNum.addEventListener('input', () => readYears(false));
+    els.yearsNum.addEventListener('change', () => readYears(true));
+  }
 
   document.querySelectorAll('input[name="currency"]').forEach(radio => {
     radio.addEventListener('change', e => {
@@ -237,19 +597,26 @@ function wire() {
     });
   });
 
+  if (els.reset) els.reset.addEventListener('click', resetToDefaults);
+  if (els.saveA) els.saveA.addEventListener('click', () => saveScenario('A'));
+  if (els.saveB) els.saveB.addEventListener('click', () => saveScenario('B'));
+  if (els.clearSaved) els.clearSaved.addEventListener('click', () => clearSaved('Saved scenarios cleared.'));
+
   els.copy.addEventListener('click', async () => {
     try {
       await navigator.clipboard.writeText(els.summary.textContent);
-      els.copy.textContent = 'Copied!';
+      els.copy.textContent = 'Copied.';
       trackEvent('copy-summary', 'Copied results summary');
     } catch (e) {
       // Clipboard API can be blocked (permissions, insecure context) — tell the user.
-      els.copy.textContent = 'Copy failed — select the text manually';
+      els.copy.textContent = 'Copy failed. Select the text below and copy it';
     }
-    setTimeout(() => { els.copy.textContent = 'Copy summary'; }, 1500);
+    setTimeout(() => { els.copy.textContent = 'Copy summary text'; }, 2500);
   });
 }
 
 initChart();
 wire();
+initTheme();
+syncNumberBoxes();
 render();

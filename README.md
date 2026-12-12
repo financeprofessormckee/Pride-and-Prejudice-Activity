@@ -23,7 +23,7 @@ This simulation is designed as a supplementary tool for teaching the **Future Va
 To help students understand the underlying math, the tool relies on the following mechanics:
 * **Accumulated Fund:** Calculated as the Future Value of an ordinary annuity based on the user's chosen annual contribution and timeline.
 * **Perpetuity Payout:** The tool uses a standard perpetuity model where only the interest is withdrawn and the principal is preserved. 
-* **Income Calculation:** The annual income per dependent is estimated as: `(Final Balance × Income Rate) ÷ 6 Dependents`.
+* **Income Calculation:** The annual income per dependent is estimated as: `(Final Balance × Interest Rate) ÷ 6 Dependents`.
 * **Rate Consistency:** The simulation uses the same interest rate for both the accumulation phase (investment growth) and the income generation phase as a standard simplifying assumption.
 
 ### Model tests
@@ -34,6 +34,10 @@ per-dependent income, and the challenge thresholds. The tests use only Node.js b
 ### Accessibility
 
 This activity has been audited against WCAG 2.2 Level AA, and against WCAG 2.1 Level AA including 4.1.1 Parsing. It conforms to both. The full conformance report, with measured contrast ratios and the ADA Title II statement, is in [ACCESSIBILITY.md](ACCESSIBILITY.md).
+
+### Illustration
+
+The header illustration of Mr. and Mrs. Bennet is by Hugh Thomson, from the 1894 George Allen edition of *Pride and Prejudice*. It is in the public domain.
 
 ### License and Citation
 

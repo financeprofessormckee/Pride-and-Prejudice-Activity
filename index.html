@@ -4,14 +4,29 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Principal &amp; Prejudice: The Austen Annuity App</title>
+
+  <!-- Set the color theme before the stylesheets load, so a dark-mode page never flashes light.
+       Order: the student's saved choice, then the device setting. -->
+  <script>
+    (function () {
+      var theme = 'light';
+      try {
+        var saved = localStorage.getItem('pp-theme');
+        if (saved === 'light' || saved === 'dark') theme = saved;
+        else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) theme = 'dark';
+      } catch (e) { /* storage blocked: fall back to light */ }
+      document.documentElement.setAttribute('data-theme', theme);
+    })();
+  </script>
+
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Raleway:ital,wght@0,400;0,500;0,600;1,400&family=Lato:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="assets/cob-brand.css" />
   <link rel="stylesheet" href="styles.css" />
 
-  <!-- Chart.js via CDN -->
-  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <!-- Chart.js via CDN, pinned so a new major release cannot change the tool mid-semester. -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.5.0/dist/chart.umd.min.js"></script>
 
   <!-- Anonymous, cookieless aggregate usage counts (GoatCounter). -->
   <script data-goatcounter="https://epzmckee.goatcounter.com/count"
@@ -32,89 +47,190 @@
     <div class="cob-brand__rule"></div>
   </header>
   <main class="wrap" id="main">
+    <div class="theme-bar">
+      <button id="themeToggle" class="btn-quiet" type="button" aria-pressed="false">Dark mode</button>
+    </div>
+
     <header class="page-header">
       <h1>Principal &amp; Prejudice:<br>The Austen Annuity App</h1>
+      <figure class="plate">
+        <img src="assets/bennets-thomson-1894.jpg" width="600" height="781"
+             alt="Mr. and Mrs. Bennet sit in armchairs back to back. He smiles at a book; she looks away with her hands folded. A cat sleeps on a cushion between them.">
+        <figcaption>Mr. and Mrs. Bennet, drawn by Hugh Thomson for the 1894 George Allen edition.</figcaption>
+      </figure>
       <p class="epigraph">
         "Mr. Bennet had very often wished before this period of his life that, instead of spending his whole income,
         he had laid by an annual sum, for the better provision of his children, and of his wife, if she survived him."
         <span class="epigraph-source">— Chapter 50, <em>Pride &amp; Prejudice</em></span>
       </p>
-      <p class="intro">
-        You are Mr. Bennet. Your task is to build a fund that can support your dependents (wife and 5 daughters) after your death.
-        Adjust the sliders to see how saving, time, and interest change the outcome.
-      </p>
     </header>
+
+    <section class="scenario" aria-labelledby="scenarioHeading">
+      <h2 id="scenarioHeading">Your scenario</h2>
+      <p>
+        You are Mr. Bennet. When you die, your estate passes to a cousin, so your wife and five daughters
+        will live only on what you save. Build a fund which can support all six of them.
+      </p>
+      <ol class="steps">
+        <li>Set how much you save each year, for how many years, and at what interest rate.</li>
+        <li>See how much each dependent would receive per year compared to the target.</li>
+        <li>Save two plans as Scenario A and Scenario B.</li>
+      </ol>
+    </section>
 
     <div class="ornament" aria-hidden="true">&#10022;</div>
 
     <div class="card">
-      <h2>Case Assumptions</h2>
+      <h2>Case assumptions</h2>
       <ul>
         <li><strong>Annual household income:</strong> <span id="incomeDisplay"></span></li>
         <li><strong>Household members:</strong> 7 (Mr. &amp; Mrs. Bennet + 5 daughters) &rarr; <span class="target-display"></span> per person per year</li>
         <li><strong>Dependents after death:</strong> 6 (Mrs. Bennet + 5 daughters)</li>
-        <li><strong>Income interest rate choices:</strong> 4% or 5% (historical government bond rates)</li>
+        <li><strong>Interest rate choices:</strong> 4% or 5% (historical government bond rates)</li>
       </ul>
 
-      <h3>The Challenge</h3>
+      <h3>The challenge</h3>
       <p>
-        If Mr. Bennet saves consistently, can the fund generate <strong><span class="target-display"></span> per dependent per year</strong>
-        &mdash; matching the current per-person living standard?
+        If Mr. Bennet saves consistently, can the fund generate for each dependent the current standard of living, <strong><span class="target-display"></span></strong>?
       </p>
       <p class="small">
-        Target derived from: <span id="incomeFormula"></span> &divide; 7 household members = <strong><span class="target-display"></span> per person per year</strong>
+        Dividing the total income of <span id="incomeFormula"></span> by the 7 household members gives a target annual income per person of <strong><span class="target-display"></span></strong>.
       </p>
 
       <p class="small">
-        Income per dependent is estimated as: <strong>final balance &times; income rate &divide; 6 dependents</strong>
-        (perpetuity model &mdash; only interest is withdrawn, principal is preserved).
+        Income per dependent is estimated as: <strong>final balance &times; interest rate &divide; 6 dependents</strong>.
+        (A perpetuity model is used, where the dependents are not allowed to touch the principal, only the interest earned each year.)
         The tool uses the same rate for investment growth and income generation, a standard simplifying assumption.
       </p>
+
+      <details class="why">
+        <summary>Why only 4% or 5%?</summary>
+        <p>
+          In Austen's England a family's savings were usually held in British government bonds, which paid
+          roughly 4% to 5% a year. This interest rate was so stable that characters even reference it in the novel. When Mr. Collins
+          proposes marriage to Elizabeth, he reminds her that all she can expect to inherit is "one thousand pounds in the 4 per cents" (Chapter 19). Financial markets
+          were in their infancy in the early 1800s. It would have been very difficult and risky for Mr. Bennet to
+          find investments with higher returns than government bonds.
+        </p>
+      </details>
     </div>
 
     <div class="ornament" aria-hidden="true">&#10022;</div>
 
-    <section class="card">
-      <h2>Adjust the Scenario</h2>
-      <label for="contrib">Annual contribution:</label>
-      <input id="contrib" type="range" min="17500" max="35000" step="500" value="17500"
-             aria-describedby="contribVal contribPct" />
-      <span id="contribVal"></span>
-      <span class="input-sub" id="contribPct"></span>
+    <div class="workspace">
+      <section class="card workspace__controls" aria-labelledby="adjustHeading">
+        <h2 id="adjustHeading">Adjust the scenario</h2>
 
-      <label for="years">Years saving:</label>
-      <input id="years" type="range" min="1" max="50" value="25" aria-describedby="yearsVal" />
-      <span id="yearsVal"></span>
+        <div class="control">
+          <label for="contrib">Annual contribution</label>
+          <p class="hint" id="contribHint">How much Mr. Bennet sets aside at the end of each year.</p>
+          <div class="control-row">
+            <input id="contrib" type="range" min="17500" max="35000" step="500" value="17500"
+                   aria-describedby="contribHint contribPct" />
+            <span class="num-field">
+              <span class="unit" id="contribUnit" aria-hidden="true">$</span>
+              <input id="contribNum" type="number" inputmode="numeric" min="17500" max="35000" step="1" value="17500"
+                     aria-label="Annual contribution, exact amount" aria-describedby="contribHint contribRange contribErr" />
+            </span>
+          </div>
+          <span id="contribVal" class="value-line"></span>
+          <span class="input-sub" id="contribPct"></span>
+          <p class="hint" id="contribRange"></p>
+          <p class="field-error" id="contribErr" hidden></p>
+        </div>
 
-      <label for="incomeRate">Income interest rate:</label>
-      <select id="incomeRate">
-          <option value="4">4%</option>
-          <option value="5">5%</option>
-      </select>
+        <div class="control">
+          <label for="years">Years saving</label>
+          <p class="hint" id="yearsHint">How many years he saves before the fund must support the family.</p>
+          <div class="control-row">
+            <input id="years" type="range" min="1" max="50" value="25" aria-describedby="yearsHint" />
+            <span class="num-field">
+              <input id="yearsNum" type="number" inputmode="numeric" min="1" max="50" step="1" value="25"
+                     aria-label="Years saving, exact number" aria-describedby="yearsHint yearsErr" />
+              <span class="unit" aria-hidden="true">yrs</span>
+            </span>
+          </div>
+          <span id="yearsVal" class="value-line"></span>
+          <p class="field-error" id="yearsErr" hidden></p>
+        </div>
 
-      <fieldset class="currency-toggle">
-        <legend>Display currency</legend>
-        <label><input type="radio" name="currency" value="USD" checked /> $ USD (Modern)</label>
-        <label><input type="radio" name="currency" value="GBP" /> £ GBP (Historical, 1813)</label>
-      </fieldset>
+        <div class="control">
+          <label for="incomeRate">Interest rate</label>
+          <p class="hint" id="rateHint">Earned while the fund grows, and paid out to the family afterward.</p>
+          <select id="incomeRate" aria-describedby="rateHint">
+            <option value="4">4%</option>
+            <option value="5">5%</option>
+          </select>
+        </div>
 
-      <p><strong>Dependents:</strong> <span id="peopleVal"></span></p>
+        <fieldset class="currency-toggle">
+          <legend>Display currency</legend>
+          <label><input type="radio" name="currency" value="USD" checked /> $ USD (Modern)</label>
+          <label><input type="radio" name="currency" value="GBP" /> £ GBP (Historical, 1813)</label>
+        </fieldset>
+
+        <p><strong>Dependents:</strong> <span id="peopleVal"></span></p>
+
+        <button id="reset" class="btn-quiet" type="button">Reset to defaults</button>
+      </section>
+
+      <div class="workspace__results">
+        <section class="card" aria-labelledby="resultsHeading">
+          <h2 id="resultsHeading">Results</h2>
+          <div aria-live="polite" aria-atomic="true">
+            <p class="fund-line">Accumulated fund: <strong id="fv" class="fund-figure"></strong></p>
+            <ul class="breakdown">
+              <li>You contributed: <strong id="contributed"></strong></li>
+              <li>Earned from interest: <strong id="interest"></strong></li>
+            </ul>
+            <p>Annual income per dependent: <strong id="incomePer"></strong></p>
+            <div id="challengeResult"></div>
+          </div>
+        </section>
+
+        <section class="card chart-card">
+          <h2 class="visually-hidden">Fund balance chart</h2>
+          <canvas id="chart" role="img" aria-label="Loading chart…"></canvas>
+        </section>
+      </div>
+    </div>
+
+    <section class="card" aria-labelledby="compareHeading">
+      <h2 id="compareHeading">Compare scenarios</h2>
+      <p class="small">Save the current settings as a scenario. Saved scenarios appear on the chart as dashed lines.</p>
+      <div class="button-row">
+        <button id="saveA" class="btn-primary" type="button">Save as Scenario A</button>
+        <button id="saveB" class="btn-primary" type="button">Save as Scenario B</button>
+        <button id="clearSaved" class="btn-quiet" type="button" disabled aria-describedby="clearNote">Clear saved scenarios</button>
+      </div>
+      <p class="hint" id="clearNote">Nothing saved yet.</p>
+      <p class="visually-hidden" id="compareStatus" role="status"></p>
+
+      <div class="table-scroll" role="region" aria-labelledby="compareCaption" tabindex="0">
+        <table class="compare">
+          <caption id="compareCaption">Current settings and saved scenarios</caption>
+          <thead>
+            <tr>
+              <th scope="col">Scenario</th>
+              <th scope="col">Contribution / year</th>
+              <th scope="col">Years</th>
+              <th scope="col">Rate</th>
+              <th scope="col">Fund</th>
+              <th scope="col">Contributed</th>
+              <th scope="col">From interest</th>
+              <th scope="col">Income per dependent</th>
+              <th scope="col">Result</th>
+            </tr>
+          </thead>
+          <tbody id="compareBody"></tbody>
+        </table>
+      </div>
     </section>
 
-    <section class="card" aria-live="polite" aria-atomic="true">
-      <h2>Results</h2>
-      <p>Accumulated fund: <strong id="fv"></strong></p>
-      <p>Annual income per dependent: <strong id="incomePer"></strong></p>
-      <div id="challengeResult"></div>
-    </section>
-
-    <section class="card">
-      <h2 class="visually-hidden">Fund Balance Chart</h2>
-      <canvas id="chart" role="img" aria-label="Loading chart…"></canvas>
-    </section>
-
-    <section class="card">
-      <button id="copy">Copy summary</button>
+    <section class="card" aria-labelledby="summaryHeading">
+      <h2 id="summaryHeading">Summary to submit</h2>
+      <p class="small" id="copyHint">Copies the text below, including any saved scenarios. Paste it wherever your instructor collects the assignment.</p>
+      <button id="copy" class="btn-primary" type="button" aria-describedby="copyHint">Copy summary text</button>
       <pre id="summary"></pre>
     </section>
   </main>
