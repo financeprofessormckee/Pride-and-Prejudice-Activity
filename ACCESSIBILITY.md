@@ -1,21 +1,21 @@
 # Accessibility Conformance Report
 
 **Product:** Principal & Prejudice: The Austen Annuity App (interactive teaching webtool)
-**Version / location:** this repository (`index.html`, `styles.css`, `app.js`, `assets/`)
+**Version / files:** `index.html`, `styles.css`, `app.js`, `assets/`
 **Report date:** 2026-12-08 (Spring 2027 release; first audit 2026-07-09)
 **Evaluator:** Eric McKee, Paul and Virginia Engler College of Business, West Texas A&M University
 **Standards evaluated:**
-- **WCAG 2.2 Level AA** (primary — per IT directive to audit against 2.2, not only 2.1)
-- **WCAG 2.1 Level AA** (backward-compatibility, incl. **4.1.1 Parsing**, as required by the publishing journal)
+- **WCAG 2.2 Level AA** (primary; the current W3C Recommendation)
+- **WCAG 2.1 Level AA**, including **4.1.1 Parsing** (the standard adopted by the U.S. Department of Justice's 2024 ADA Title II rule)
 
 **Evaluation methods:**
-- Manual source-code review of all HTML/CSS/JS against the W3C WCAG 2.1 and WCAG 2.2 Recommendations.
+- Manual source-code review of all HTML/CSS/JS against the W3C WCAG 2.1 and 2.2 Recommendations.
 - Keyboard-only walkthrough (tab order, focus visibility, slider operation via arrow keys).
 - Programmatic contrast-ratio calculation (WCAG relative-luminance formula) for every text/background and non-text/background pair, in both the light and the dark theme.
 - Reflow check at 375 CSS px and the two-column layout at 1280 CSS px.
 - Screen-reader semantics review of the rendered accessibility tree (landmarks, roles, names, live regions, `aria-valuetext`, canvas text alternative).
 
-**Conformance result:** The webtool **conforms to WCAG 2.2 Level AA** and, for the journal's requirement, **conforms to WCAG 2.1 Level AA** (including 4.1.1 Parsing).
+**Conformance result:** The webtool **conforms to WCAG 2.2 Level AA** and **conforms to WCAG 2.1 Level AA** (including 4.1.1 Parsing).
 
 Status values: **Supports** = meets the criterion · **Partially Supports** = meets with minor exceptions · **Does Not Support** = fails · **Not Applicable** = no relevant content.
 
@@ -42,7 +42,7 @@ Status values: **Supports** = meets the criterion · **Partially Supports** = me
 | 3.1.1 | Language of Page | A | Supports | `<html lang="en">`. |
 | 3.2.1 / 3.2.2 | On Focus / On Input | A | Supports | No context changes on focus or input; changing a control only updates results in place. |
 | 3.3.1 / 3.3.2 | Error Identification / Labels or Instructions | A | Supports | Number boxes show the allowed range in visible text. An out-of-range entry sets `aria-invalid="true"` and shows a text error, referenced by `aria-describedby`, that states the range ("Enter a whole amount between $17,500 and $35,000."). While that error shows, the contribution box's range hint is hidden so the range is shown and announced once. On leaving the box the value is clamped and the message says which value is used. |
-| 4.1.1 | Parsing | A | Supports | Valid HTML5, unique `id`s, well-formed nesting. Per the W3C 2.1 erratum this SC "should be considered as always satisfied for any content using HTML or XML." Retained here because the publishing journal cites WCAG 2.1. |
+| 4.1.1 | Parsing | A | Supports | Valid HTML5, unique `id`s, well-formed nesting. Per the W3C 2.1 erratum this SC "should be considered as always satisfied for any content using HTML or XML." Retained here because WCAG 2.1 includes it. |
 | 4.1.2 | Name, Role, Value | A | Supports | Native controls expose name/role/value; number boxes are named "Annual contribution, exact amount" and "Years saving, exact number" (contain the visible label, 2.5.3); the dark-mode button is a toggle with `aria-pressed`; sliders additionally set `aria-valuetext` to human-readable amounts (e.g. "$17,500 per year (10.0% of income)"). |
 | 4.1.3 | Status Messages | AA | Supports | The results figures sit in an `aria-live="polite" aria-atomic="true"` region, announcing fund balance, contributed and interest amounts, per-dependent income, tier and the shortfall line without moving focus. Saving, clearing, resetting and the currency-change notice go to a `role="status"` element. |
 
@@ -61,7 +61,7 @@ Status values: **Supports** = meets the criterion · **Partially Supports** = me
 | 3.3.7 | Redundant Entry | A | Not Applicable | No multi-step process; no information is entered more than once. |
 | 3.3.8 | Accessible Authentication (Minimum) | AA | Not Applicable | No login or authentication of any kind. |
 | 3.3.9 | Accessible Authentication (Enhanced) | AAA | Not Applicable | No authentication. |
-| 4.1.1 | Parsing | — | *Removed in 2.2* | Removed from WCAG 2.2. Still evaluated above for the journal's 2.1 requirement (Supports). |
+| 4.1.1 | Parsing | — | *Removed in 2.2* | Removed from WCAG 2.2. Still evaluated above for WCAG 2.1 (Supports). |
 
 ---
 
