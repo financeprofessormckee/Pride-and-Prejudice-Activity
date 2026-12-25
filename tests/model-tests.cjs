@@ -14,7 +14,7 @@ function fakeElement(value = '') {
     attributes: {},
     setAttribute(name, text) { this.attributes[name] = text; },
     addEventListener(type, handler) { (handlers[type] ??= []).push(handler); },
-    fire(type) { return handlers[type].map(handler => handler({ target: this })); },
+    fire(type, event = { target: this }) { return (handlers[type] ?? []).map(handler => handler(event)); },
   };
 }
 
@@ -30,35 +30,47 @@ function fakeSlider(min, max, step) {
   });
 }
 
-const elements = new Map([
-  ['contrib', fakeSlider(17500, 35000, 500)],
-  ['years', fakeSlider(1, 50, 1)],
-]);
-const currencies = { USD: fakeElement('USD'), GBP: fakeElement('GBP') };
-const target = {};
-const document = {
-  getElementById(id) {
-    if (!elements.has(id)) elements.set(id, fakeElement());
-    return elements.get(id);
-  },
-  querySelectorAll(selector) {
-    if (selector === 'input[name="currency"]') return Object.values(currencies);
-    return selector === '.target-display' ? [target] : [];
-  },
-};
-for (const [id, value] of Object.entries({ contrib: '17500', years: '25', incomeRate: '4' })) {
-  document.getElementById(id).value = value;
-}
 class Chart {
-  constructor(element, { data }) {
+  constructor(element, { data, options }) {
     this.data = data;
+    this.options = options;
   }
   update() {}
 }
 
+// Open the page. The controls start with the values in index.html.
 const appPath = join(__dirname, '..', 'app.js');
-const context = createContext({ document, Chart });
-runInContext(readFileSync(appPath, 'utf8'), context, { filename: appPath });
+function openPage(globals) {
+  const elements = new Map([
+    ['contrib', fakeSlider(17500, 35000, 500)],
+    ['years', fakeSlider(1, 50, 1)],
+  ]);
+  const currencies = { USD: fakeElement('USD'), GBP: fakeElement('GBP') };
+  currencies.USD.checked = true;
+  const target = {};
+  const document = {
+    getElementById(id) {
+      if (!elements.has(id)) elements.set(id, fakeElement());
+      return elements.get(id);
+    },
+    querySelectorAll(selector) {
+      if (selector === 'input[name="currency"]') return Object.values(currencies);
+      return selector === '.target-display' ? [target] : [];
+    },
+  };
+  for (const [id, value] of Object.entries({
+    contrib: '17500', contribNum: '17500', years: '25', yearsNum: '25', incomeRate: '4',
+  })) {
+    document.getElementById(id).value = value;
+  }
+  // The browser window. Its handlers run before those of the element that was pressed.
+  const page = fakeElement();
+  const context = createContext({ document, window: page, ...globals });
+  runInContext(readFileSync(appPath, 'utf8'), context, { filename: appPath });
+  return { elements, currencies, target, page, context };
+}
+
+const { elements, currencies, target, page, context } = openPage({ Chart });
 const model = runInContext(`({ futureValueAnnual, balanceSeriesByYear, getChallengeTier,
   requirementsForTarget, render, switchCurrency, chart })`, context);
 
@@ -202,8 +214,12 @@ function checkAdvice(currency, contribution, years, rate, expected) {
   const advice = result.match(/class="shortfall">(.*)<\/span>/)?.[1] ?? 'none';
   equal(advice.slice(0, expected.length), expected, `Advice for ${currency} ${contribution}, ${years} years, ${rate}%`);
 }
-// Needs $90,044.86 a year, or 58 years. Neither is allowed.
-checkAdvice('USD', 17500, 25, 4, 'To reach the target you would need a fund of $3,750,000.');
+// Needs $90,044.86 a year, or 58 years. Neither is allowed. At 5% the fund is $835,223, which
+// pays $6,960 each, or 28% of $25,000.
+const neither = " Within the tool's limits, neither a larger contribution nor more years is enough alone.";
+const alsoMore = ' of the target, so you would also need to save more or for longer.';
+checkAdvice('USD', 17500, 25, 4, `To reach the target you would need a fund of $3,750,000.${neither}` +
+  ` The 5% rate alone gets this plan to 28%${alsoMore}`);
 // Needs $62,857.37 a year. The fund is $2,951,990 after 46 years and $3,117,090 after 47.
 checkAdvice('USD', 17500, 25, 5, 'To reach the target: keep saving $17,500 a year for 47 years (22 more).');
 // Needs $24,563.25 a year, or 58 years.
@@ -217,8 +233,15 @@ checkAdvice('USD', 30000, 35, 5, 'To reach the target: save $33,216 a year for 3
 checkAdvice('USD', 24834, 40, 5, 'To reach the target: save $24,835 a year for 40 years ($1 more), ' +
   'or keep saving $24,834 a year for 41 years (1 more).');
 checkAdvice('USD', 24835, 40, 5, 'none');
+// Needs $35,775.75 a year, or 51 years. At 5% the fund is $3,177,946, more than $3,000,000.
+checkAdvice('USD', 23500, 42, 4, `To reach the target you would need a fund of $3,750,000.${neither}` +
+  ' The 5% rate alone is enough: it gets this plan to 106% of the target.');
+// At 5% the fund is $2,985,106, which is 99.5% of the target and must not read as reaching it.
+checkAdvice('USD', 22074, 42, 4, `To reach the target you would need a fund of $3,750,000.${neither}` +
+  ` The 5% rate alone gets this plan to just under 100%${alsoMore}`);
 // Six dependents at £2,000 / 7 each need £42,857 at 4%, or £34,286 at 5%: £379.60 a year for 35 years.
-checkAdvice('GBP', 200, 25, 4, 'To reach the target you would need a fund of £42,857.');
+checkAdvice('GBP', 200, 25, 4, `To reach the target you would need a fund of £42,857.${neither}` +
+  ` The 5% rate alone gets this plan to 28%${alsoMore}`);
 checkAdvice('GBP', 379, 35, 5, 'To reach the target: save £380 a year for 35 years (£1 more), ' +
   'or keep saving £379 a year for 36 years (1 more).');
 checkAdvice('GBP', 380, 35, 5, 'none');
@@ -351,15 +374,54 @@ click('saveA');
 checkTable([rowOf('Current settings', planC), rowOf('Scenario A', planC), rowOf('Scenario B', planB)],
   'Saving to A again replaces it and leaves B alone');
 
-// Dollar and pound plans cannot be compared, so changing the currency drops the saved ones. It
-// starts from £200 a year and keeps the 35 years and 5%, which builds £18,064 and pays £151 each.
+// Saved lines are drawn over the current one, where they would otherwise be hidden just after
+// saving, and each has a marker at its last year only.
+{
+  const { datasets } = model.chart.data;
+  for (const [index, name] of [[1, 'A'], [2, 'B']]) {
+    equal(datasets[index].order < datasets[0].order, true, `Scenario ${name} is drawn on top of the current line`);
+    const last = datasets[index].data.length - 1;
+    const radius = dataIndex => datasets[index].pointRadius({ dataIndex, dataset: datasets[index] });
+    equal(radius(last) > 0 && radius(last - 1) === 0, true, `Scenario ${name} is marked at its last year`);
+  }
+  equal(model.chart.options.maintainAspectRatio, false, 'The page, not the screen width, sets the chart height');
+}
+
+// Changing the currency keeps every plan at the same share of income, in whole pounds: $30,000 is
+// 17.14% of $175,000, and 17.14% of £2,000 is £342.86. By calculator, N = 35, I/Y = 5 and
+// PMT = 343 give FV = 30,980, and N = 40 with PMT = 284 (from $24,835) gives 34,307.
+const poundsC = { contribution: '£343', years: 35, rate: '5.0%', fund: '£30,980',
+  contributed: '£12,005', interest: '£18,975', income: '£258', percent: '90%', result: 'Good' };
+const poundsB = { contribution: '£284', years: 40, rate: '5.0%', fund: '£34,307',
+  contributed: '£11,360', interest: '£22,947', income: '£286', percent: '100%', result: 'Exceptional' };
 currencies.GBP.fire('change');
-checkTable([rowOf('Current settings', { contribution: '£200', years: 35, rate: '5.0%', fund: '£18,064',
-  contributed: '£7,000', interest: '£11,064', income: '£151', percent: '53%', result: 'Modest' })],
-  'Changing the currency drops the saved scenarios');
-equal(shown('compareStatus'), 'Saved scenarios were cleared because the currency changed. Save them again.',
-  'Losing the saved scenarios is announced');
-checkChart(35, '35: 18064, 0: 0, 0: 0', 'Chart after changing the currency');
+checkTable([rowOf('Current settings', poundsC), rowOf('Scenario A', poundsC), rowOf('Scenario B', poundsB)],
+  'Changing the currency converts all three plans');
+equal(shown('compareStatus'),
+  'Current settings and saved scenarios converted to pounds at the same share of income.', 'The conversion is announced');
+equal(shown('clearNote'), 'Saved: Scenario A and Scenario B.', 'Both plans are still listed as saved');
+equal(elements.get('contribNum').value, '343', 'The contribution box shows the converted amount');
+checkChart(40, '35: 30980, 35: 30980, 40: 34307', 'Chart after changing the currency');
+
+// £343 is $30,012.50, so converting the rounded pounds would drift. The first amounts return.
+for (const round of [1, 2, 3]) {
+  currencies.USD.fire('change');
+  checkTable([rowOf('Current settings', planC), rowOf('Scenario A', planC), rowOf('Scenario B', planB)],
+    `Round trip ${round} returns the original dollars`);
+  currencies.GBP.fire('change');
+}
+// A plan saved in pounds after converting still belongs to its original dollars, but a new amount
+// typed in pounds is converted itself: £350 / £2,000 of $175,000 is $30,625.
+click('saveB');
+set('contribNum', 350);
+currencies.USD.fire('change');
+equal(shown('contribVal'), '$30,625 per year', 'An amount typed in pounds is converted to dollars');
+checkTable([rowOf('Current settings', { contribution: '$30,625', years: 35, rate: '5.0%', fund: '$2,766,059',
+  contributed: '$1,071,875', interest: '$1,694,184', income: '$23,050', percent: '92%', result: 'Good' }),
+rowOf('Scenario A', planC), rowOf('Scenario B', planC)], 'A plan saved in pounds returns to its original dollars');
+currencies.GBP.fire('change');
+equal(shown('contribVal'), '£350 per year', 'An amount typed in pounds survives the round trip');
+click('clearSaved');
 equal(shown('incomeFormula'), '£2,000', 'The case uses the 1813 income');
 equal(target.textContent, '£286', 'The case uses the 1813 target');
 equal(shown('contribRange'), 'Type any whole amount between £200 and £400.', 'The hint gives the limits in pounds');
@@ -388,6 +450,78 @@ click('clearSaved');
 checkTable([rowOf('Current settings', defaults)], 'Clearing leaves only the current settings');
 equal(shown('clearNote'), 'Nothing saved yet.', 'The page says nothing is saved');
 equal(elements.get('clearSaved').disabled, true, 'Clearing is not offered when nothing is saved');
+
+// The first press of Save after an entry outside the limits. Leaving the box adds a line of error
+// text, and if the page moves before the button is released the browser drops the click. So the
+// page must hold still until the click, and the plan saved must still use the corrected value.
+currencies.USD.fire('change');
+enterPlan(20000, 30, 5);
+const button = { closest: () => ({}) };
+const elsewhere = { closest: () => null };
+let later;
+context.setTimeout = callback => { later = callback; };
+for (const [id, typed, unchanged, cell] of [
+  ['contribNum', 99999, '$20,000', '$35,000 | 30'],
+  ['yearsNum', 60, '30 years', '$20,000 | 50'],
+]) {
+  enterPlan(20000, 30, 5);
+  set(id, typed);
+  const { value, error } = boxes[id];
+  const before = errorShown(error);
+  page.fire('mousedown', { button: 0, target: button });
+  leave(id);
+  equal(errorShown(error), before, `${id}: the message does not grow while a button is held down`);
+  equal(shown(value).startsWith(unchanged), true, `${id}: the results hold still while a button is held down`);
+  page.fire('mouseup', { button: 0, target: button });
+  page.fire('click', { target: button });
+  click('saveA');
+  equal(elements.get('compareBody').innerHTML.replace(/<[^>]*>/g, ' | ').replace(/( \| )+/g, ' | ')
+    .includes(`Scenario A | ${cell} |`), true, `${id}: the first press saves the corrected plan`);
+}
+// Dragging off the button sends no click, but the entry is still corrected.
+set('yearsNum', 60);
+page.fire('mousedown', { button: 0, target: button });
+leave('yearsNum');
+page.fire('mouseup', { button: 0, target: elsewhere });
+later?.();
+equal(shown('yearsVal'), '50 years', 'Releasing away from the button still corrects the entry');
+set('yearsNum', 0);
+page.fire('mousedown', { button: 0, target: elsewhere });
+leave('yearsNum');
+equal(shown('yearsVal'), '1 year', 'Leaving a box by pressing anything else corrects it at once');
+page.fire('mouseup', { button: 0, target: elsewhere });
+
+// After Back, the browser refills the controls without telling the page, then sends pageshow.
+{
+  const back = openPage({ Chart });
+  const text = id => back.elements.get(id).textContent;
+  back.elements.get('contribNum').value = '30000';
+  back.elements.get('yearsNum').value = '40';
+  back.elements.get('incomeRate').value = '5';
+  back.page.fire('pageshow');
+  equal(text('contribVal'), '$30,000 per year', 'After Back, the results use the contribution in the box');
+  equal(text('yearsVal'), '40 years', 'After Back, the results use the years in the box');
+  equal(text('fv'), '$3,623,993', 'After Back, the fund matches the boxes');
+  equal(text('summary').includes('$30,000/year'), true, 'After Back, the summary matches the boxes');
+  back.currencies.USD.checked = false;
+  back.currencies.GBP.checked = true;
+  back.elements.get('contribNum').value = '343';
+  back.page.fire('pageshow');
+  equal(text('contribVal'), '£343 per year', 'After Back, the results use the chosen currency');
+  equal(back.elements.get('contribErr').hidden, true, 'After Back, a pound amount is not judged by dollar limits');
+}
+
+// Without Chart.js (offline, or a network that blocks it) only the chart is missing.
+{
+  let offline;
+  try { offline = openPage({}); } catch (error) { assert.fail(`Without Chart.js the page stops: ${error.message}`); }
+  const text = id => offline.elements.get(id).textContent;
+  equal(text('fv'), '$728,803', 'Without Chart.js, the results still show');
+  offline.elements.get('saveA').fire('click');
+  equal(text('clearNote'), 'Saved: Scenario A.', 'Without Chart.js, saving still works');
+  equal(offline.elements.get('chartBox').hidden, true, 'Without Chart.js, the empty chart is hidden');
+  equal(offline.elements.get('chartMissing').hidden, false, 'Without Chart.js, the page says so');
+}
 
 // Copying takes exactly the summary on the page. If the browser refuses, the button says so.
 async function checkCopy() {

@@ -399,6 +399,10 @@ pre {
 .card .breakdown li { margin: 2px 0; }
 #contributed, #interest, #incomePer { font-variant-numeric: tabular-nums; }
 
+/* --- Chart --- */
+/* A fixed height, so the title, legend and axis leave room for the lines on a phone. */
+.chart-box { position: relative; height: 300px; }
+
 /* --- Challenge result box --- */
 .challenge-box {
   margin-top: 12px;

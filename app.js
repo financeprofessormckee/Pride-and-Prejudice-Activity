@@ -96,6 +96,8 @@ const els = {
   incomeFormula:  document.getElementById('incomeFormula'),
 
   chart:          document.getElementById('chart'),
+  chartBox:       document.getElementById('chartBox'),
+  chartMissing:   document.getElementById('chartMissing'),
 };
 
 /* ------------------------------- Model ------------------------------------ */
@@ -177,7 +179,12 @@ function shortfallMessage(pmt, rate, years, target) {
   }
   if (options.length === 0) {
     // Only happens at 4%: at 5%, saving the minimum for 47 years already reaches the target.
-    return `To reach the target you would need a fund of ${fmt.format(need.fundNeeded)}. No single change within the tool's limits gets there. Raise more than one setting, or choose the 5% rate.`;
+    const at5 = futureValueAnnual(pmt, 0.05, years) * 0.05 / DEPENDENTS / target;
+    const pct = (at5 * 100).toFixed(0);
+    const start = `To reach the target you would need a fund of ${fmt.format(need.fundNeeded)}. Within the tool's limits, neither a larger contribution nor more years is enough alone.`;
+    return at5 >= 1
+      ? `${start} The 5% rate alone is enough: it gets this plan to ${pct}% of the target.`
+      : `${start} The 5% rate alone gets this plan to ${pct === '100' ? 'just under 100' : pct}% of the target, so you would also need to save more or for longer.`;
   }
   return `To reach the target: ${options.join(', or ')}.`;
 }
@@ -211,6 +218,25 @@ function currentContribution() {
   return typedContrib !== null ? typedContrib : Number(els.contrib.value);
 }
 
+// A contribution remembers the currency and amount it was first set in, so converting
+// it to pounds and back returns the same dollars instead of a rounded figure.
+let contribOrigin = null;
+
+// The same share of income in the active currency, as a whole amount like any other entry.
+function convertContribution(origin) {
+  if (origin.currency === activeCurrency) return origin.pmt;
+  return Math.round(origin.pmt / CURRENCIES[origin.currency].income * cfg().income);
+}
+
+// The remembered amount applies only while the contribution is still what it converts to.
+function currentOrigin() {
+  const pmt = currentContribution();
+  if (!contribOrigin || convertContribution(contribOrigin) !== pmt) {
+    contribOrigin = { currency: activeCurrency, pmt };
+  }
+  return contribOrigin;
+}
+
 /* ---------------------------- Saved scenarios ----------------------------- */
 
 const saved = { A: null, B: null };
@@ -218,9 +244,10 @@ const saved = { A: null, B: null };
 /* -------------------------------- Chart ----------------------------------- */
 
 const SERIES_STYLE = {
-  live: { label: 'Current settings', dash: [],     width: 3 },
-  A:    { label: 'Scenario A',       dash: [8, 5], width: 2 },
-  B:    { label: 'Scenario B',       dash: [2, 4], width: 2 },
+  // A lower order is drawn later, so saved lines sit on top of the current one.
+  live: { label: 'Current settings', dash: [],     width: 3, order: 1 },
+  A:    { label: 'Scenario A',       dash: [8, 5], width: 3, order: 0, endPoint: 'circle' },
+  B:    { label: 'Scenario B',       dash: [2, 4], width: 3, order: 0, endPoint: 'rectRot' },
 };
 
 function themeColor(name, fallback) {
@@ -229,15 +256,24 @@ function themeColor(name, fallback) {
   return v || fallback;
 }
 
-let chart;
+let chart = null;   // stays null if Chart.js could not load; everything else still works
 function initChart() {
+  if (typeof Chart === 'undefined') {
+    els.chartBox.hidden = true;
+    els.chartMissing.hidden = false;
+    return;
+  }
   const ctx = document.getElementById('chart');
   const ds = (key) => ({
     label: SERIES_STYLE[key].label,
     data: [],
     borderWidth: SERIES_STYLE[key].width,
     borderDash: SERIES_STYLE[key].dash,
-    pointRadius: 0,
+    order: SERIES_STYLE[key].order,
+    // Mark only the last year of a saved line.
+    pointStyle: SERIES_STYLE[key].endPoint,
+    pointRadius: (p) => (SERIES_STYLE[key].endPoint && p.dataIndex === p.dataset.data.length - 1 ? 6 : 0),
+    clip: 8,                     // room for a marker at the edge of the plot
     tension: 0.2,
   });
   chart = new Chart(ctx, {
@@ -248,6 +284,7 @@ function initChart() {
     },
     options: {
       responsive: true,
+      maintainAspectRatio: false,  // .chart-box sets the height
       animation: false,          // redraw instantly while a slider moves
       plugins: {
         title: {
@@ -259,6 +296,7 @@ function initChart() {
           labels: {
             // Hide the legend entry of a scenario that has not been saved.
             filter: (item, data) => data.datasets[item.datasetIndex].data.length > 0,
+            sort: (a, b) => a.datasetIndex - b.datasetIndex,
             usePointStyle: false,
           }
         }
@@ -387,10 +425,12 @@ function render() {
 
   // Chart: the live line plus any saved scenarios
   const lines = [s, saved.A, saved.B];
-  const maxYears = Math.max(...lines.map(l => (l ? l.years : 0)));
-  chart.data.labels = Array.from({ length: maxYears }, (_, i) => `Year ${i + 1}`);
-  lines.forEach((l, i) => { chart.data.datasets[i].data = l ? l.series.map(p => p.bal) : []; });
-  chart.update('none');
+  if (chart) {
+    const maxYears = Math.max(...lines.map(l => (l ? l.years : 0)));
+    chart.data.labels = Array.from({ length: maxYears }, (_, i) => `Year ${i + 1}`);
+    lines.forEach((l, i) => { chart.data.datasets[i].data = l ? l.series.map(p => p.bal) : []; });
+    chart.update('none');
+  }
 
   // Text alternative for the canvas chart (WCAG 1.1.1 / 1.3.1).
   const startBal = s.series.length ? s.series[0].bal : 0;
@@ -420,12 +460,15 @@ function render() {
 
 /* ------------------------------- Actions ---------------------------------- */
 
+function syncLimits() {
+  if (!els.contribNum) return;
+  els.contribNum.min = String(cfg().sliderMin);
+  els.contribNum.max = String(cfg().sliderMax);
+}
+
 function syncNumberBoxes() {
-  if (els.contribNum) {
-    els.contribNum.value = String(currentContribution());
-    els.contribNum.min = String(cfg().sliderMin);
-    els.contribNum.max = String(cfg().sliderMax);
-  }
+  if (els.contribNum) els.contribNum.value = String(currentContribution());
+  syncLimits();
   if (els.yearsNum) els.yearsNum.value = String(els.years.value);
 }
 
@@ -451,6 +494,7 @@ function setSavedStatus(message) {
 
 function saveScenario(key) {
   saved[key] = computeScenario(currentContribution(), Number(els.years.value), Number(els.incomeRate.value));
+  saved[key].origin = currentOrigin();
   setSavedStatus(`Saved the current settings as Scenario ${key}.`);
   trackEvent('save-scenario-' + key, 'Saved a comparison scenario');
   render();
@@ -463,21 +507,29 @@ function clearSaved(message) {
   render();
 }
 
-function switchCurrency(newCurrency) {
+function setCurrencyLimits(newCurrency) {
   activeCurrency = newCurrency;
   const c = cfg();
-  typedContrib = null;
   els.contrib.min   = c.sliderMin;
   els.contrib.max   = c.sliderMax;
   els.contrib.step  = c.sliderStep;
-  els.contrib.value = c.sliderDefault;
+}
+
+// Convert the current settings and both saved plans at the same share of income.
+function switchCurrency(newCurrency) {
+  const origin = currentOrigin();
+  setCurrencyLimits(newCurrency);
+  typedContrib = convertContribution(origin);
+  els.contrib.value = typedContrib;       // slider shows the nearest step
   showError(els.contribErr, '');
-  if (saved.A || saved.B) {
-    // Saved figures are in the old currency, so they no longer compare.
-    saved.A = null;
-    saved.B = null;
-    setSavedStatus('Saved scenarios were cleared because the currency changed. Save them again.');
-  }
+  ['A', 'B'].forEach(k => {
+    const s = saved[k];
+    if (!s) return;
+    saved[k] = computeScenario(convertContribution(s.origin), s.years, s.ratePct);
+    saved[k].origin = s.origin;
+  });
+  setSavedStatus(`${saved.A || saved.B ? 'Current settings and saved scenarios' : 'Current settings'} ` +
+    `converted to ${newCurrency === 'GBP' ? 'pounds' : 'dollars'} at the same share of income.`);
   syncNumberBoxes();
   render();
 }
@@ -529,7 +581,54 @@ function initTheme() {
 
 /* --------------------------------- Wiring --------------------------------- */
 
+// Leaving a number box can add a line of error text and move the page. If that happens
+// between pressing and releasing a button, the browser drops the click. So while a button
+// is held down, wait for its click (which this runs just ahead of) before updating.
+let pressing = false;
+let pendingEntries = [];
+function finishPress() {
+  pressing = false;
+  const entries = pendingEntries;
+  pendingEntries = [];
+  entries.forEach(apply => apply());
+}
+function onLeavingBox(apply) {
+  if (pressing) pendingEntries.push(apply);
+  else apply();
+}
+function wirePress() {
+  if (typeof window === 'undefined' || !window.addEventListener) return;
+  window.addEventListener('mousedown', (e) => {
+    finishPress();
+    pressing = e.button === 0 && !!e.target.closest && !!e.target.closest('button, summary, label');
+  }, true);
+  window.addEventListener('click', finishPress, true);
+  // Released somewhere else, so no click will come.
+  window.addEventListener('mouseup', () => setTimeout(finishPress, 0), true);
+}
+
+// Set by wire(): read a number box; true also corrects an entry outside the limits.
+let readContrib = () => {};
+let readYears = () => {};
+
+// Browsers can refill the controls after the page has drawn (Back, a restored tab).
+// Take the plan from what the controls now show.
+function readControls() {
+  const picked = Array.from(document.querySelectorAll('input[name="currency"]')).find(r => r.checked);
+  if (picked && picked.value !== activeCurrency) {
+    setCurrencyLimits(picked.value);
+    typedContrib = cfg().sliderDefault;   // used only if the box below is blank
+  }
+  // Leave a box alone while the student is typing in it.
+  if (document.activeElement !== els.contribNum) readContrib(true);
+  if (document.activeElement !== els.yearsNum) readYears(true);
+  if (Number(els.contrib.value) === typedContrib) typedContrib = null;
+  syncLimits();
+  render();
+}
+
 function wire() {
+  wirePress();
   els.contrib.addEventListener('input', () => {
     typedContrib = null;
     showError(els.contribErr, '');
@@ -549,7 +648,7 @@ function wire() {
 
   // Typed contribution: apply while typing when it is in range; fix it up on leaving the box.
   if (els.contribNum) {
-    const readContrib = (commit) => {
+    readContrib = (commit) => {
       const c = cfg();
       const raw = els.contribNum.value.trim();
       const v = Math.round(Number(raw));
@@ -570,11 +669,11 @@ function wire() {
       render();
     };
     els.contribNum.addEventListener('input', () => readContrib(false));
-    els.contribNum.addEventListener('change', () => readContrib(true));
+    els.contribNum.addEventListener('change', () => onLeavingBox(() => readContrib(true)));
   }
 
   if (els.yearsNum) {
-    const readYears = (commit) => {
+    readYears = (commit) => {
       const raw = els.yearsNum.value.trim();
       const v = Math.round(Number(raw));
       const msg = `Enter a whole number of years between ${YEARS_MIN} and ${YEARS_MAX}.`;
@@ -592,7 +691,7 @@ function wire() {
       render();
     };
     els.yearsNum.addEventListener('input', () => readYears(false));
-    els.yearsNum.addEventListener('change', () => readYears(true));
+    els.yearsNum.addEventListener('change', () => onLeavingBox(() => readYears(true)));
   }
 
   document.querySelectorAll('input[name="currency"]').forEach(radio => {
@@ -623,5 +722,7 @@ function wire() {
 initChart();
 wire();
 initTheme();
-syncNumberBoxes();
-render();
+readControls();   // some browsers refill the controls before this script runs
+if (typeof window !== 'undefined' && window.addEventListener) {
+  window.addEventListener('pageshow', readControls);
+}
