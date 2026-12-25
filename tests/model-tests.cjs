@@ -5,17 +5,44 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { createContext, runInContext } = require('node:vm');
 
-// Run the classroom script with stand-ins for DOM elements and the chart.
-const elements = new Map();
+// Run the classroom script with stand-ins for DOM elements and the chart. Each element
+// keeps its event handlers, so the checks can use the controls the way a student does.
+function fakeElement(value = '') {
+  const handlers = {};
+  return {
+    value,
+    attributes: {},
+    setAttribute(name, text) { this.attributes[name] = text; },
+    addEventListener(type, handler) { (handlers[type] ??= []).push(handler); },
+    fire(type) { return handlers[type].map(handler => handler({ target: this })); },
+  };
+}
+
+// Like a browser slider, this one reads back its nearest step: set to $20,001, it gives $20,000.
+function fakeSlider(min, max, step) {
+  let position = min;
+  return Object.defineProperty(Object.assign(fakeElement(), { min, max, step }), 'value', {
+    get() {
+      const nearest = this.min + Math.round((position - this.min) / this.step) * this.step;
+      return String(Math.min(this.max, Math.max(this.min, nearest)));
+    },
+    set(value) { position = Number(value); },
+  });
+}
+
+const elements = new Map([
+  ['contrib', fakeSlider(17500, 35000, 500)],
+  ['years', fakeSlider(1, 50, 1)],
+]);
+const currencies = { USD: fakeElement('USD'), GBP: fakeElement('GBP') };
 const target = {};
 const document = {
   getElementById(id) {
-    if (!elements.has(id)) {
-      elements.set(id, { value: '', addEventListener() {}, setAttribute() {} });
-    }
+    if (!elements.has(id)) elements.set(id, fakeElement());
     return elements.get(id);
   },
   querySelectorAll(selector) {
+    if (selector === 'input[name="currency"]') return Object.values(currencies);
     return selector === '.target-display' ? [target] : [];
   },
 };
@@ -33,7 +60,7 @@ const appPath = join(__dirname, '..', 'app.js');
 const context = createContext({ document, Chart });
 runInContext(readFileSync(appPath, 'utf8'), context, { filename: appPath });
 const model = runInContext(`({ futureValueAnnual, balanceSeriesByYear, getChallengeTier,
-  render, switchCurrency, chart })`, context);
+  requirementsForTarget, render, switchCurrency, chart })`, context);
 
 let checks = 0;
 function equal(actual, expected, message) {
@@ -79,6 +106,8 @@ function checkPlan(name, input, expected) {
   for (const [id, value] of Object.entries(input)) elements.get(id).value = String(value);
   model.render();
   equal(elements.get('fv').textContent, expected.fund, `${name}: accumulated fund`);
+  equal(elements.get('contributed').textContent, expected.contributed, `${name}: total contributed`);
+  equal(elements.get('interest').textContent, expected.interest, `${name}: earned from interest`);
   equal(elements.get('incomePer').textContent, `${expected.income} / year`, `${name}: income per dependent`);
   equal(target.textContent, expected.target, `${name}: target income`);
   equal(elements.get('challengeResult').className, `challenge-box challenge-${expected.tier}`, `${name}: challenge tier`);
@@ -89,22 +118,291 @@ function checkPlan(name, input, expected) {
 
 // Long-plan values come from independently summing each deposit's growth,
 // then dividing one year's interest by six. The USD target is $175,000 / 7.
+// Contributed is the payment times the years; the rest of the fund is interest.
 checkPlan('Default USD plan', { contrib: 17500, years: 25, incomeRate: 4 }, {
-  fund: '$728,803', income: '$4,859', target: '$25,000', tier: 'insufficient', finalBalance: 728803.395025746,
+  fund: '$728,803', contributed: '$437,500', interest: '$291,303 (40% of the fund)',
+  income: '$4,859', target: '$25,000', tier: 'insufficient', finalBalance: 728803.395025746,
 });
 checkPlan('Minimum USD savings at the 50-year limit', { contrib: 17500, years: 50, incomeRate: 4 }, {
-  fund: '$2,671,674', income: '$17,811', target: '$25,000', tier: 'modest', finalBalance: 2671673.963996759,
+  fund: '$2,671,674', contributed: '$875,000', interest: '$1,796,674 (67% of the fund)',
+  income: '$17,811', target: '$25,000', tier: 'modest', finalBalance: 2671673.963996759,
 });
 checkPlan('Maximum USD savings just short of the target', { contrib: 35000, years: 34, incomeRate: 5 }, {
-  fund: '$2,977,344', income: '$24,811', target: '$25,000', tier: 'good', finalBalance: 2977343.578394832,
+  fund: '$2,977,344', contributed: '$1,190,000', interest: '$1,787,344 (60% of the fund)',
+  income: '$24,811', target: '$25,000', tier: 'good', finalBalance: 2977343.578394832,
 });
 checkPlan('Maximum USD savings reaches the target one year later', { contrib: 35000, years: 35, incomeRate: 5 }, {
-  fund: '$3,161,211', income: '$26,343', target: '$25,000', tier: 'exceptional', finalBalance: 3161210.757314574,
+  fund: '$3,161,211', contributed: '$1,225,000', interest: '$1,936,211 (61% of the fund)',
+  income: '$26,343', target: '$25,000', tier: 'exceptional', finalBalance: 3161210.757314574,
 });
 
 model.switchCurrency('GBP');
 checkPlan('Historical GBP plan', { contrib: 400, years: 35, incomeRate: 5 }, {
-  fund: '£36,128', income: '£301', target: '£286', tier: 'exceptional', finalBalance: 36128.122940738,
+  fund: '£36,128', contributed: '£14,000', interest: '£22,128 (61% of the fund)',
+  income: '£301', target: '£286', tier: 'exceptional', finalBalance: 36128.122940738,
 });
 
-console.log(`${checks} annuity model checks passed.`);
+// Reaching the target. One year's interest must pay $25,000 to each of six dependents, so
+// the fund has to be $150,000 / 4% = $3,750,000, or $150,000 / 5% = $3,000,000.
+close(model.requirementsForTarget(17500, 0.04, 25, 25000).fundNeeded, 3750000, 'Fund needed at 4%');
+close(model.requirementsForTarget(17500, 0.05, 25, 25000).fundNeeded, 3000000, 'Fund needed at 5%');
+equal(model.requirementsForTarget(0, 0.05, 25, 25000).yearsNeeded, Infinity, 'Saving nothing never reaches the target');
+
+// The contribution and the years needed are whole numbers, and each must be just enough: one
+// dollar, pound or year less falls short. Try every slider position, building each fund one
+// deposit at a time instead of using the annuity formula.
+function reaches(goal, payment, rate, years) {
+  let fund = 0;
+  for (let waited = 0; waited < years; waited++) fund += payment * (1 + rate) ** waited;
+  return fund * rate / 6 >= goal;
+}
+function steps(first, last, step) {
+  return Array.from({ length: (last - first) / step + 1 }, (_, i) => first + i * step);
+}
+for (const [currency, goal, payments] of [
+  ['USD', 175000 / 7, steps(17500, 35000, 500)],
+  ['GBP', 2000 / 7, steps(200, 400, 10)],
+]) {
+  for (const rate of [0.04, 0.05]) {
+    const wrongPayments = steps(1, 50, 1).filter(years => {
+      const { pmtNeeded } = model.requirementsForTarget(payments[0], rate, years, goal);
+      return !reaches(goal, pmtNeeded, rate, years) || reaches(goal, pmtNeeded - 1, rate, years);
+    });
+    equal(wrongPayments.join(), '', `${currency} at ${rate * 100}%: smallest contribution for every number of years`);
+    const wrongYears = payments.filter(payment => {
+      const { yearsNeeded } = model.requirementsForTarget(payment, rate, 1, goal);
+      return !reaches(goal, payment, rate, yearsNeeded) || reaches(goal, payment, rate, yearsNeeded - 1);
+    });
+    equal(wrongYears.join(), '', `${currency} at ${rate * 100}%: fewest years for every slider contribution`);
+  }
+}
+
+// The remaining checks use the page's own controls and read what it shows. set() sends the
+// event a browser sends while a value is changing, and leave() the one sent on leaving a box.
+function shown(id) { return elements.get(id).textContent; }
+function click(id) { return elements.get(id).fire('click'); }
+function leave(id) { elements.get(id).fire('change'); }
+function set(id, value) {
+  elements.get(id).value = String(value);
+  elements.get(id).fire('input');
+}
+function enterPlan(contribution, years, rate) {
+  set('contribNum', contribution);
+  set('yearsNum', years);
+  set('incomeRate', rate);
+}
+
+// The advice under the result offers only changes the tool allows: a contribution up to
+// $35,000 or £400, or up to 50 years. Each comment gives the exact figures behind the case,
+// which a financial calculator will confirm.
+function checkAdvice(currency, contribution, years, rate, expected) {
+  currencies[currency].fire('change');
+  enterPlan(contribution, years, rate);
+  const result = elements.get('challengeResult').innerHTML;
+  const advice = result.match(/class="shortfall">(.*)<\/span>/)?.[1] ?? 'none';
+  equal(advice.slice(0, expected.length), expected, `Advice for ${currency} ${contribution}, ${years} years, ${rate}%`);
+}
+// Needs $90,044.86 a year, or 58 years. Neither is allowed.
+checkAdvice('USD', 17500, 25, 4, 'To reach the target you would need a fund of $3,750,000.');
+// Needs $62,857.37 a year. The fund is $2,951,990 after 46 years and $3,117,090 after 47.
+checkAdvice('USD', 17500, 25, 5, 'To reach the target: keep saving $17,500 a year for 47 years (22 more).');
+// Needs $24,563.25 a year, or 58 years.
+checkAdvice('USD', 17500, 50, 4, 'To reach the target: save $24,564 a year for 50 years ($7,064 more).');
+// Needs $35,775.75 a year. The fund is $3,668,686 after 42 years and $3,850,433 after 43.
+checkAdvice('USD', 35000, 42, 4, 'To reach the target: keep saving $35,000 a year for 43 years (1 more).');
+// Needs $33,215.12 a year. The fund is $2,875,090 after 36 years and $3,048,844 after 37.
+checkAdvice('USD', 30000, 35, 5, 'To reach the target: save $33,216 a year for 35 years ($3,216 more), ' +
+  'or keep saving $30,000 a year for 37 years (2 more).');
+// $24,834 a year builds $2,999,942 in 40 years. One more dollar a year builds $3,000,062.
+checkAdvice('USD', 24834, 40, 5, 'To reach the target: save $24,835 a year for 40 years ($1 more), ' +
+  'or keep saving $24,834 a year for 41 years (1 more).');
+checkAdvice('USD', 24835, 40, 5, 'none');
+// Six dependents at £2,000 / 7 each need £42,857 at 4%, or £34,286 at 5%: £379.60 a year for 35 years.
+checkAdvice('GBP', 200, 25, 4, 'To reach the target you would need a fund of £42,857.');
+checkAdvice('GBP', 379, 35, 5, 'To reach the target: save £380 a year for 35 years (£1 more), ' +
+  'or keep saving £379 a year for 36 years (1 more).');
+checkAdvice('GBP', 380, 35, 5, 'none');
+
+// Typed amounts count to the dollar, although the slider can only show $20,000. For 30 years
+// at 5%, $20,001 a year builds $1,328,843 and $20,000 a year builds $1,328,777.
+currencies.USD.fire('change');
+enterPlan(20001, 30, 5);
+equal(shown('contribVal'), '$20,001 per year', 'A typed contribution is used exactly');
+equal(shown('contribPct'), '(11.4% of income)', 'A typed contribution is shown as a share of $175,000');
+equal(shown('fv'), '$1,328,843', 'The fund is built from the typed contribution');
+equal(elements.get('contrib').attributes['aria-valuetext'], '$20,001 per year (11.4% of income)',
+  'Screen readers hear the typed contribution');
+
+// An entry outside the limits changes nothing while it is being typed. On leaving the box the
+// nearest limit is used, and a box left blank keeps the value it had.
+function errorShown(id) {
+  const error = elements.get(id);
+  return error.hidden ? '' : error.textContent;
+}
+const boxes = {
+  contribNum: { value: 'contribVal', error: 'contribErr', before: '$20,001 per year',
+    rule: 'Enter a whole amount between $17,500 and $35,000.' },
+  yearsNum: { value: 'yearsVal', error: 'yearsErr', before: '30 years',
+    rule: 'Enter a whole number of years between 1 and 50.' },
+};
+for (const [id, typed, used, after] of [
+  ['contribNum', '17499', '$17,500', '$17,500 per year'],
+  ['contribNum', '35001', '$35,000', '$35,000 per year'],
+  ['contribNum', '', '$20,001', '$20,001 per year'],
+  ['yearsNum', '0', '1', '1 year'],
+  ['yearsNum', '51', '50', '50 years'],
+  ['yearsNum', '', '30', '30 years'],
+]) {
+  const { value, error, before, rule } = boxes[id];
+  const box = elements.get(id);
+  const entry = `${id} "${typed}"`;
+  enterPlan(20001, 30, 5);
+  set(id, typed);
+  equal(shown(value), before, `${entry}: results wait while typing`);
+  equal(errorShown(error), rule, `${entry}: the limits are stated while typing`);
+  equal(box.attributes['aria-invalid'], 'true', `${entry}: the box is marked invalid`);
+  leave(id);
+  equal(shown(value), after, `${entry}: value used on leaving the box`);
+  equal(errorShown(error), `${rule} Using ${used}.`, `${entry}: the message names the value used`);
+  equal(box.value, used.replace(/\D/g, ''), `${entry}: the box shows the value used`);
+  set(id, box.value);
+  equal(errorShown(error), '', `${entry}: typing an allowed value clears the message`);
+  equal(box.attributes['aria-invalid'], 'false', `${entry}: typing an allowed value clears the invalid mark`);
+}
+enterPlan('20000.6', '29.6', 5);
+equal(shown('contribVal'), '$20,001 per year', 'A typed contribution is rounded to a whole dollar');
+equal(shown('yearsVal'), '30 years', 'A typed number of years is rounded to a whole year');
+
+set('years', 40);
+equal(elements.get('yearsNum').value, '40', 'The years box follows its slider');
+equal(elements.get('contribNum').value, '20001', 'Moving the years slider keeps a typed contribution');
+set('contrib', 25000);
+equal(shown('contribVal'), '$25,000 per year', 'Moving the contribution slider replaces a typed contribution');
+equal(elements.get('contribNum').value, '25000', 'The contribution box follows its slider');
+
+// Three plans for the comparison and the summary students submit. A financial calculator
+// gives the same funds: for plan B, N = 40, I/Y = 5 and PMT = 24,835 give FV = 3,000,062.
+const planA = { contribution: '$17,500', share: '10.0%', years: 50, rate: '4.0%', fund: '$2,671,674',
+  contributed: '$875,000', interest: '$1,796,674', income: '$17,811', percent: '71%', result: 'Modest' };
+const planB = { contribution: '$24,835', share: '14.2%', years: 40, rate: '5.0%', fund: '$3,000,062',
+  contributed: '$993,400', interest: '$2,006,662', income: '$25,001', percent: '100%', result: 'Exceptional' };
+const planC = { contribution: '$30,000', share: '17.1%', years: 35, rate: '5.0%', fund: '$2,709,609',
+  contributed: '$1,050,000', interest: '$1,659,609', income: '$22,580', percent: '90%', result: 'Good' };
+
+function summaryOf(name, plan, goal = '$25,000') {
+  return `${name}
+Inputs:
+- Contribution: ${plan.contribution}/year (${plan.share} of income)
+- Years: ${plan.years}
+- Interest rate: ${plan.rate}
+- Dependents: 6
+
+Outputs:
+- Accumulated fund: ${plan.fund}
+- You contributed: ${plan.contributed}
+- Earned from interest: ${plan.interest}
+- Annual income per dependent: ${plan.income} (${plan.percent} of ${goal} target)
+- Challenge result: ${plan.result}`;
+}
+function rowOf(name, plan) {
+  return [name, plan.contribution, plan.years, plan.rate, plan.fund, plan.contributed, plan.interest,
+    plan.income, `${plan.result} (${plan.percent})`].join(' | ');
+}
+function checkSummary(expected, message) {
+  equal(shown('summary'), expected.join('\n\n'), message);
+}
+function checkTable(expected, message) {
+  const rows = elements.get('compareBody').innerHTML.split('</tr>').slice(0, -1);
+  equal(rows.map(row => row.split(/<[^>]*>/).filter(Boolean).join(' | ')).join('\n'), expected.join('\n'), message);
+}
+// Each line is written as "years: final balance", in the order current, A, B.
+function checkChart(years, lines, message) {
+  const { labels, datasets } = model.chart.data;
+  equal(labels.length, years, `${message}: the axis fits the longest plan`);
+  equal(datasets.map(({ data }) => `${data.length}: ${Math.round(data.at(-1) ?? 0)}`).join(', '), lines,
+    `${message}: each line ends at its own fund`);
+}
+
+enterPlan(17500, 50, 4);
+checkSummary([summaryOf('Current settings', planA)], 'With nothing saved, the summary is the current settings');
+click('saveA');
+equal(shown('compareStatus'), 'Saved the current settings as Scenario A.', 'Saving is announced');
+equal(shown('clearNote'), 'Saved: Scenario A.', 'The page lists what is saved');
+checkSummary([summaryOf('Scenario A', planA)], 'The summary does not repeat settings that were just saved');
+for (const plan of [[17501, 50, 4], [17500, 49, 4], [17500, 50, 5]]) {
+  enterPlan(...plan);
+  equal(shown('summary').includes('\n\nCurrent settings\n'), true, `One changed setting counts as a new plan: ${plan}`);
+}
+enterPlan(24835, 40, 5);
+checkSummary([summaryOf('Scenario A', planA), summaryOf('Current settings', planB)],
+  'With one scenario saved, the summary adds the current settings');
+click('saveB');
+enterPlan(30000, 35, 5);
+checkSummary([summaryOf('Scenario A', planA), summaryOf('Scenario B', planB)],
+  'With both saved, the summary holds only Scenarios A and B');
+checkTable([rowOf('Current settings', planC), rowOf('Scenario A', planA), rowOf('Scenario B', planB)],
+  'The table compares the current settings with both saved plans');
+checkChart(50, '35: 2709609, 50: 2671674, 40: 3000062', 'Chart with two saved plans');
+equal(elements.get('chart').attributes['aria-label'],
+  'Line chart: accumulated fund balance over 35 years at 5% growth, rising from $30,000 after year 1 to ' +
+  '$2,709,609 in the final year. Scenario A (dashed): 50 years at 4%, ending at $2,671,674. ' +
+  'Scenario B (dashed): 40 years at 5%, ending at $3,000,062.', 'The chart description covers all three plans');
+click('saveA');
+checkTable([rowOf('Current settings', planC), rowOf('Scenario A', planC), rowOf('Scenario B', planB)],
+  'Saving to A again replaces it and leaves B alone');
+
+// Dollar and pound plans cannot be compared, so changing the currency drops the saved ones. It
+// starts from £200 a year and keeps the 35 years and 5%, which builds £18,064 and pays £151 each.
+currencies.GBP.fire('change');
+checkTable([rowOf('Current settings', { contribution: '£200', years: 35, rate: '5.0%', fund: '£18,064',
+  contributed: '£7,000', interest: '£11,064', income: '£151', percent: '53%', result: 'Modest' })],
+  'Changing the currency drops the saved scenarios');
+equal(shown('compareStatus'), 'Saved scenarios were cleared because the currency changed. Save them again.',
+  'Losing the saved scenarios is announced');
+checkChart(35, '35: 18064, 0: 0, 0: 0', 'Chart after changing the currency');
+equal(shown('incomeFormula'), '£2,000', 'The case uses the 1813 income');
+equal(target.textContent, '£286', 'The case uses the 1813 target');
+equal(shown('contribRange'), 'Type any whole amount between £200 and £400.', 'The hint gives the limits in pounds');
+set('contribNum', 401);
+leave('contribNum');
+equal(errorShown('contribErr'), 'Enter a whole amount between £200 and £400. Using £400.',
+  'Typed amounts have limits in pounds');
+
+// Reset goes back to £200 a year, 25 years and 4%, and keeps what was saved.
+const saved = { contribution: '£400', share: '20.0%', years: 35, rate: '5.0%', fund: '£36,128',
+  contributed: '£14,000', interest: '£22,128', income: '£301', percent: '105%', result: 'Exceptional' };
+const defaults = { contribution: '£200', share: '10.0%', years: 25, rate: '4.0%', fund: '£8,329',
+  contributed: '£5,000', interest: '£3,329', income: '£56', percent: '19%', result: 'Insufficient' };
+click('saveB');
+set('yearsNum', 51);
+click('reset');
+checkTable([rowOf('Current settings', defaults), rowOf('Scenario B', saved)], 'Reset restores the defaults and keeps B');
+checkSummary([summaryOf('Scenario B', saved, '£286'), summaryOf('Current settings', defaults, '£286')],
+  'The summary is in pounds');
+equal(errorShown('contribErr') + errorShown('yearsErr'), '', 'Reset clears both error messages');
+equal(elements.get('contribNum').value, '200', 'Reset updates the contribution box');
+equal(elements.get('yearsNum').value, '25', 'Reset updates the years box');
+
+equal(elements.get('clearSaved').disabled, false, 'Clearing is offered while a scenario is saved');
+click('clearSaved');
+checkTable([rowOf('Current settings', defaults)], 'Clearing leaves only the current settings');
+equal(shown('clearNote'), 'Nothing saved yet.', 'The page says nothing is saved');
+equal(elements.get('clearSaved').disabled, true, 'Clearing is not offered when nothing is saved');
+
+// Copying takes exactly the summary on the page. If the browser refuses, the button says so.
+async function checkCopy() {
+  let copied;
+  let restoreLabel;
+  context.navigator = { clipboard: { async writeText(text) { copied = text; } } };
+  context.setTimeout = callback => { restoreLabel = callback; };
+  await Promise.all(click('copy'));
+  equal(copied, shown('summary'), 'Copying takes the whole summary');
+  equal(shown('copy'), 'Copied.', 'The button confirms the copy');
+  restoreLabel();
+  equal(shown('copy'), 'Copy summary text', 'The button is ready to copy again');
+  context.navigator.clipboard.writeText = async () => { throw new Error('Clipboard blocked'); };
+  await Promise.all(click('copy'));
+  equal(shown('copy'), 'Copy failed. Select the text below and copy it', 'A refused copy tells the student what to do');
+}
+
+checkCopy().then(() => console.log(`${checks} annuity model checks passed.`));

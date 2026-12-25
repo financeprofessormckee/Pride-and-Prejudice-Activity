@@ -29,7 +29,8 @@ To help students understand the underlying math, the tool relies on the followin
 ### Model tests
 
 Run `node tests/model-tests.cjs` from the repository root to check annuity balances,
-per-dependent income, and the challenge thresholds. The tests use only Node.js built-ins.
+per-dependent income, the challenge thresholds, the advice on reaching the target, typed
+entries, saved scenarios, and the summary students submit. The tests use only Node.js built-ins.
 
 ### Accessibility
 
