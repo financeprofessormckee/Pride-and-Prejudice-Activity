@@ -629,11 +629,21 @@ function readControls() {
 
 function wire() {
   wirePress();
-  els.contrib.addEventListener('input', () => {
+  function useSliderContribution() {
     typedContrib = null;
     showError(els.contribErr, '');
     syncNumberBoxes();
     render();
+  }
+  els.contrib.addEventListener('input', useSliderContribution);
+  els.contrib.addEventListener('keydown', e => {
+    // A rounded thumb already at the requested stop won't fire native input.
+    const slider = els.contrib;
+    if (typedContrib !== null &&
+        ((e.key === 'Home' && slider.value === slider.min) ||
+         (e.key === 'End' && slider.value === slider.max))) {
+      useSliderContribution();
+    }
   });
   els.years.addEventListener('input', () => {
     showError(els.yearsErr, '');
