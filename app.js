@@ -136,31 +136,42 @@ function requirementsForTarget(pmtAnnual, annualRate, years, targetPerDependent)
   return { fundNeeded, pmtNeeded, yearsNeeded };
 }
 
+// Never round an unmet target into apparent success.
+function targetPercent(ratio) {
+  const rounded = (ratio * 100).toFixed(0);
+  return ratio < 1 && rounded === '100' ? 'over 99' : rounded;
+}
+
+function dependentIncome(fmt, amount, target) {
+  const value = fmt.format(amount);
+  return amount < target && value === fmt.format(target) ? 'just under ' + value : value;
+}
+
 function getChallengeTier(pctOfTarget, target) {
   const fmt = cfg().fmt;
   if (pctOfTarget >= 1.0) {
     return {
       cls: 'challenge-exceptional',
       label: 'Exceptional',
-      message: `Each dependent receives ${fmt.format(pctOfTarget * target)}/yr. As this matches or exceeds the current standard of living, Mr. Bennet has fully secured his family.`
+      message: `Each dependent receives ${dependentIncome(fmt, pctOfTarget * target, target)}/yr. As this matches or exceeds the current standard of living, Mr. Bennet has fully secured his family.`
     };
   } else if (pctOfTarget >= 0.75) {
     return {
       cls: 'challenge-good',
       label: 'Good',
-      message: `Each dependent receives ${fmt.format(pctOfTarget * target)}/yr. As this is close to the current standard of living, the family would need to make only modest sacrifices.`
+      message: `Each dependent receives ${dependentIncome(fmt, pctOfTarget * target, target)}/yr. As this is close to the current standard of living, the family would need to make only modest sacrifices.`
     };
   } else if (pctOfTarget >= 0.50) {
     return {
       cls: 'challenge-modest',
       label: 'Modest',
-      message: `Each dependent receives ${fmt.format(pctOfTarget * target)}/yr. As this is significantly below the current standard of living, the family would face real hardship.`
+      message: `Each dependent receives ${dependentIncome(fmt, pctOfTarget * target, target)}/yr. As this is significantly below the current standard of living, the family would face real hardship.`
     };
   } else {
     return {
       cls: 'challenge-insufficient',
       label: 'Insufficient',
-      message: `Each dependent receives only ${fmt.format(pctOfTarget * target)}/yr. As this is well below the current standard of living, it is the novel's feared outcome.`
+      message: `Each dependent receives only ${dependentIncome(fmt, pctOfTarget * target, target)}/yr. As this is well below the current standard of living, it is the novel's feared outcome.`
     };
   }
 }
@@ -358,7 +369,7 @@ Outputs:
 - Accumulated fund: ${fmt.format(s.fv)}
 - You contributed: ${fmt.format(s.contributed)}
 - Earned from interest: ${fmt.format(s.interest)}
-- Annual income per dependent: ${fmt.format(s.incomePer)} (${(s.pctOfTarget * 100).toFixed(0)}% of ${fmt.format(s.target)} target)
+- Annual income per dependent: ${dependentIncome(fmt, s.incomePer, s.target)} (${targetPercent(s.pctOfTarget)}% of ${fmt.format(s.target)} target)
 - Challenge result: ${s.tier.label}`;
 }
 
@@ -371,8 +382,8 @@ function compareRow(name, s, isCurrent) {
   const cells = [
     fmt.format(s.pmt), String(s.years), formatRate(s.ratePct),
     fmt.format(s.fv), fmt.format(s.contributed), fmt.format(s.interest),
-    fmt.format(s.incomePer),
-    `${s.tier.label} (${(s.pctOfTarget * 100).toFixed(0)}%)`,
+    dependentIncome(fmt, s.incomePer, s.target),
+    `${s.tier.label} (${targetPercent(s.pctOfTarget)}%)`,
   ];
   return `<tr${isCurrent ? ' class="is-current"' : ''}><th scope="row">${escapeHtml(name)}</th>` +
     cells.map(c => `<td>${escapeHtml(c)}</td>`).join('') + '</tr>';
@@ -412,13 +423,13 @@ function render() {
   els.contributed.textContent = fmt.format(s.contributed);
   els.interest.textContent    = fmt.format(s.interest) +
     (s.fv > 0 ? ` (${((s.interest / s.fv) * 100).toFixed(0)}% of the fund)` : '');
-  els.incomePer.textContent   = fmt.format(s.incomePer) + " / year";
+  els.incomePer.textContent   = dependentIncome(fmt, s.incomePer, s.target) + " / year";
 
   // Challenge tier, plus what it would take to reach the target
   const tier = s.tier;
   els.challengeResult.className = 'challenge-box ' + tier.cls;
   els.challengeResult.innerHTML =
-    `<strong>${tier.label}</strong> (${(s.pctOfTarget * 100).toFixed(0)}% of target): ${tier.message}` +
+    `<strong>${tier.label}</strong> (${targetPercent(s.pctOfTarget)}% of target): ${tier.message}` +
     (s.pctOfTarget < 1
       ? `<span class="shortfall">${escapeHtml(shortfallMessage(pmt, s.rate, years, target))}</span>`
       : '');

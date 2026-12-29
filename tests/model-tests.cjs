@@ -539,4 +539,12 @@ async function checkCopy() {
   equal(shown('copy'), 'Copy failed. Select the text below and copy it', 'A refused copy tells the student what to do');
 }
 
+for (const [ratio, expected] of [[0.9949, '99'], [0.995, 'over 99'], [0.99999, 'over 99'], [1, '100'], [1.0001, '100']]) {
+  equal(runInContext(`targetPercent(${ratio})`, context), expected, 'Target display at ' + ratio);
+}
+for (const amount of [24999.99, 25000]) {
+  const label = runInContext(`dependentIncome(CURRENCIES.USD.fmt, ${amount}, 25000)`, context);
+  equal(label, amount < 25000 ? 'just under $25,000' : '$25,000', 'Dollar rounding at ' + amount);
+}
+
 checkCopy().then(() => console.log(`${checks} annuity model checks passed.`));
