@@ -453,6 +453,12 @@ pre {
   white-space: normal;
   vertical-align: bottom;
 }
+.compare .original-result {
+  display: block;
+  white-space: normal;
+  width: 14em;
+  font-weight: 400;
+}
 .compare tr.is-current { background: var(--row-current); }
 
 /* --- Wide screens: controls left, results and chart right and in view --- */

@@ -377,7 +377,7 @@ function escapeHtml(s) {
   return String(s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
 }
 
-function compareRow(name, s, isCurrent) {
+function compareRow(name, s, isCurrent, note = '') {
   const fmt = CURRENCIES[s.currency].fmt;
   const cells = [
     fmt.format(s.pmt), String(s.years), formatRate(s.ratePct),
@@ -385,8 +385,19 @@ function compareRow(name, s, isCurrent) {
     dependentIncome(fmt, s.incomePer, s.target),
     `${s.tier.label} (${targetPercent(s.pctOfTarget)}%)`,
   ];
-  return `<tr${isCurrent ? ' class="is-current"' : ''}><th scope="row">${escapeHtml(name)}</th>` +
+  return `<tr${isCurrent ? ' class="is-current"' : ''}><th scope="row">${escapeHtml(name)}${note ? '<span class="original-result">' + escapeHtml(note) + '</span>' : ''}</th>` +
     cells.map(c => `<td>${escapeHtml(c)}</td>`).join('') + '</tr>';
+}
+
+// Whole-unit conversion can make two different saved plans look identical.
+function originalResult(s) {
+  const { currency, pmt } = s.origin;
+  const { fmt, income } = CURRENCIES[currency];
+  const target = income / HOUSEHOLD;
+  const per = futureValueAnnual(pmt, s.rate, s.years) * s.rate / DEPENDENTS;
+  const tier = getChallengeTier(per / target, target);
+  return 'Original: ' + fmt.format(pmt) + '/year, ' +
+    dependentIncome(fmt, per, target) + ' per dependent (' + tier.label + ')';
 }
 
 function render() {
@@ -455,14 +466,19 @@ function render() {
   els.chart.setAttribute('aria-label', alt);
 
   // Comparison table
+  const { A, B } = saved;
+  const collision = A && B && sameInputs(A, B) &&
+    (A.origin.currency !== B.origin.currency || A.origin.pmt !== B.origin.pmt);
+  const note = k => collision ? originalResult(saved[k]) : '';
   let rows = compareRow('Current settings', s, true);
-  ['A', 'B'].forEach(k => { if (saved[k]) rows += compareRow(`Scenario ${k}`, saved[k], false); });
+  ['A', 'B'].forEach(k => { if (saved[k]) rows += compareRow(`Scenario ${k}`, saved[k], false, note(k)); });
   els.compareBody.innerHTML = rows;
 
   // Summary text: the assignment asks for two scenarios. With A and B saved, send just
   // those; otherwise add the current settings unless they repeat a saved scenario.
   const savedKeys = ['A', 'B'].filter(k => saved[k]);
-  const parts = savedKeys.map(k => scenarioSummary(`Scenario ${k}`, saved[k]));
+  const parts = savedKeys.map(k => scenarioSummary(`Scenario ${k}`, saved[k]) +
+    (collision ? '\n- ' + note(k) : ''));
   if (savedKeys.length < 2 && !savedKeys.some(k => sameInputs(saved[k], s))) {
     parts.push(scenarioSummary('Current settings', s));
   }

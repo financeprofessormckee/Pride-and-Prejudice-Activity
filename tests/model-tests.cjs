@@ -523,6 +523,28 @@ page.fire('mouseup', { button: 0, target: elsewhere });
   equal(offline.elements.get('chartMissing').hidden, false, 'Without Chart.js, the page says so');
 }
 
+// Two distinct plans straddle the target but both convert to 281 pounds (#11).
+currencies.USD.fire('change');
+enterPlan(24550, 50, 4);
+click('saveA');
+enterPlan(24580, 50, 4);
+click('saveB');
+currencies.GBP.fire('change');
+function checkOrigins() {
+  const rows = elements.get('compareBody').innerHTML.split('</tr>');
+  const parts = shown('summary').split('Scenario ');
+  ['Original: $24,550/year, $24,987 per dependent (Good)',
+   'Original: $24,580/year, $25,017 per dependent (Exceptional)'].forEach((note, i) => {
+    equal(rows[i + 1].includes(note), true, 'Comparison preserves original plan ' + i);
+    equal(parts[i + 1].includes(note), true, 'Submission preserves original plan ' + i);
+  });
+}
+checkOrigins();
+currencies.USD.fire('change');
+equal(shown('summary').includes('Original:'), false, 'No duplicate details in original currency');
+currencies.GBP.fire('change');
+checkOrigins();
+
 // Copying takes exactly the summary on the page. If the browser refuses, the button says so.
 async function checkCopy() {
   let copied;
