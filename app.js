@@ -39,7 +39,8 @@ const IN_BROWSER = typeof window !== 'undefined' && typeof document.querySelecto
 function trackEvent(path, title) {
   try {
     if (typeof window !== 'undefined' && window.goatcounter && typeof window.goatcounter.count === 'function') {
-      window.goatcounter.count({ path, title, event: true });
+      // Every activity shares one GoatCounter site, so name this one.
+      window.goatcounter.count({ path: 'pride/' + path, title, event: true });
     }
   } catch (e) {
     /* analytics must never break the app */
@@ -483,6 +484,66 @@ function render() {
     parts.push(scenarioSummary('Current settings', s));
   }
   els.summary.textContent = parts.join('\n\n');
+  savePlan();
+}
+
+/* -------------------------- Surviving a refresh --------------------------- */
+
+// The current settings and saved scenarios stay in this tab's sessionStorage, so a
+// refresh keeps them and closing the tab clears them. Only inputs are stored; every
+// result is worked out again. Each contribution keeps the currency it was set in.
+const PLAN_KEY = 'pp-plan-v1';
+let planReady = false;   // don't overwrite a saved plan before it has been restored
+
+function planInputs(s) {
+  return s && { origin: s.origin, years: s.years, ratePct: s.ratePct };
+}
+
+function savePlan() {
+  if (!IN_BROWSER || !planReady) return;
+  const current = { origin: currentOrigin(), years: Number(els.years.value), ratePct: Number(els.incomeRate.value) };
+  try {
+    sessionStorage.setItem(PLAN_KEY, JSON.stringify(
+      { currency: activeCurrency, current, A: planInputs(saved.A), B: planInputs(saved.B) }));
+  } catch (e) { /* storage blocked: the page still works, but a refresh starts over */ }
+}
+
+function usablePlan(p) {
+  const limits = Object.hasOwn(CURRENCIES, p.origin.currency) && CURRENCIES[p.origin.currency];
+  return limits && Number.isInteger(p.origin.pmt) &&
+    p.origin.pmt >= limits.sliderMin && p.origin.pmt <= limits.sliderMax &&
+    Number.isInteger(p.years) && p.years >= YEARS_MIN && p.years <= YEARS_MAX &&
+    Array.from(els.incomeRate.options).some(o => Number(o.value) === p.ratePct);
+}
+
+function restorePlan() {
+  planReady = true;
+  if (!IN_BROWSER) return;
+  let plan = null;
+  try {
+    plan = JSON.parse(sessionStorage.getItem(PLAN_KEY));
+    if (!plan || !Object.hasOwn(CURRENCIES, plan.currency) ||
+        ![plan.current, plan.A, plan.B].every((p, i) => (i > 0 && p === null) || usablePlan(p))) return;
+  } catch (e) { return; }
+  setCurrencyLimits(plan.currency);
+  document.querySelectorAll('input[name="currency"]').forEach(r => { r.checked = r.value === plan.currency; });
+  contribOrigin = plan.current.origin;
+  typedContrib = convertContribution(contribOrigin);
+  els.contrib.value = typedContrib;
+  els.years.value = plan.current.years;
+  els.incomeRate.value = plan.current.ratePct;
+  ['A', 'B'].forEach(k => {
+    const p = plan[k];
+    if (!p) return;
+    saved[k] = computeScenario(convertContribution(p.origin), p.years, p.ratePct);
+    saved[k].origin = p.origin;
+  });
+  setSavedStatus();
+  syncNumberBoxes();
+  // The counter loads separately, so wait for it.
+  if (saved.A || saved.B) {
+    window.addEventListener('load', () => trackEvent('resume', 'Returned to saved scenarios after a refresh'));
+  }
 }
 
 /* ------------------------------- Actions ---------------------------------- */
@@ -759,6 +820,7 @@ function wire() {
 initChart();
 wire();
 initTheme();
+restorePlan();
 readControls();   // some browsers refill the controls before this script runs
 if (typeof window !== 'undefined' && window.addEventListener) {
   window.addEventListener('pageshow', readControls);
